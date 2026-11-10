@@ -18,4 +18,12 @@ if printf '%s' "$CMD" | grep -Eiq "$DANGER"; then
        "sûre ou demande à l'utilisateur de la lancer lui-même." >&2
   exit 2
 fi
+# Mode APPRENDRE : aucune écriture dans le pipeline via Bash.
+# La règle ask sur Edit ne voit pas touch, >, tee, sed -i, etc.
+if printf '%s' "$CMD" | grep -q 'hammer/pipeline' && \
+   printf '%s' "$CMD" | grep -Eq '(^|[;&| ])(touch|tee|cp|mv|rm|truncate|dd|install|sed +-i|perl +-i)( |$)|>'; then
+  echo "Bloqué par guard-bash.sh : apps/api/src/hammer/pipeline/ est en mode APPRENDRE." \
+       "N'y écris pas via Bash : explique ou propose le code à l'étudiant." >&2
+  exit 2
+fi
 exit 0
