@@ -9,3 +9,12 @@
   `make check` vert.
 - Hors périmètre : détection de pose, API, front.
 - Décisions :
+  - `mediapipe` 1.2.2 ajouté (apporte `opencv-contrib-python`, donc `cv2`) ; accord donné.
+  - Lecture dans `hammer/video.py`, hors `pipeline/` (mode PRODUIRE), réutilisable par l'API.
+  - Cadence fichier nulle ou absente → durée fichier NaN (point manquant = NaN).
+  - `--capture-fps` doit être fini et > 0 (NaN et inf refusés) ; erreur argparse, code 2.
+  - Nombre d'images NaN/inf/≤ 0 → `VideoError`. Pour MP4/MOV c'est une estimation du conteneur :
+    les durées du pipeline (CA10) devront compter les images réellement lues.
+  - `numpy` est importé par les tests mais arrive via mediapipe (non déclaré en direct).
+  - Vidéo absente ou illisible → message sur stderr, code 1.
+  - Vidéo de test : MJPG en `.avi` générée dans `tmp_path` (fixture `synthetic_video`, `tests/conftest.py`).
