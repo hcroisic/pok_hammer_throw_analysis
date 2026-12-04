@@ -1,0 +1,1 @@
+| tokyo2020-qualif.mp4 | Retransmission JO Tokyo 2020, qualifications (<lien d'origine>) | 25 i/s, temps réel | droits du diffuseur, ne pas republier | spike détection uniquement |
