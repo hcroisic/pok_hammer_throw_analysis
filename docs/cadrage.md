@@ -111,6 +111,7 @@ Cinq use cases portent le MVP ; chaque critère d'acceptance renvoie à une règ
 **Règles du système (spécifications)**
 
 - **R1** — Un point interpolé est toujours signalé comme tel, dans l'API (`interpolated: true`) comme à l'écran.
+  Un point reconstruit (milieu des mains Pₘ calculé depuis un seul poignet et l'écart moyen observé, section 6) compte comme interpolé et est signalé de la même façon ; le poignet masqué lui-même reste NaN.
 - **R2** — Aucun trou de plus de 100 ms n'est interpolé ; ses images sont « non fiables » et exclues des métriques.
 - **R3** — Une métrique calculée sur moins de 80 % d'images fiables porte la mention « faible confiance ».
 - **R4** — Une analyse a un seul statut à la fois : `queued`, puis `processing`, puis `done` ou `failed`, sans retour en arrière.

@@ -8,6 +8,7 @@
 - `src/hammer/pipeline/` (mode APPRENDRE) : `pose.py` (MediaPipe), `cleaning.py` (occlusions,
   inversions), `interpolation.py` (spline, Savitzky-Golay), `events.py` (points bas, appuis),
   `metrics.py` (KPI par tour), `config.py` (seuils).
+- `src/hammer/video.py` (mode PRODUIRE) : métadonnées vidéo via `cv2` (`hammer info`, T01).
 - `src/hammer/api/` : FastAPI, tâche de fond, SQLite.
 - `tests/` en miroir de `src/hammer/` ; `tests/fixtures/reference/` en lecture seule.
 
