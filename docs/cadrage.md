@@ -448,6 +448,8 @@ L'entraîneuse a répondu à cinq questions sur six, et ses réponses ont réord
 | Filmer | 120 à 240 images/s ; trépied à hauteur de hanche, mise au point et exposition verrouillées ; hors de la cage, à 2 ou 3 m du filet ; de côté pour les appuis, de derrière pour les tours ; en journée. Le cercle de 2,135 m sert d'échelle. Pas de caméra à 120-240 images/s disponible pour l'instant | Exigences d'entrée (section 2), règles R8 et R9, calibration en option (C4), risques (section 11) |
 | Tester l'app à la fin, consentement des athlètes | Pas encore de réponse | À redemander avant le tournage |
 
+**Hypothèses à faire valider** : les suppositions métier prises en cours de route (rôle des pieds, point bas, écart des pieds…) et les questions à poser sont tenues dans `docs/hypotheses-metier.md`.
+
 **À ton tuteur : le périmètre**
 
 - [ ] **Notion mise en œuvre** : l'architecture web et la méthode de System design comptent-elles comme la notion du POK, la vision par ordinateur restant le domaine d'application ? Sinon, faut-il d'abord un MON sur l'estimation de pose ?
