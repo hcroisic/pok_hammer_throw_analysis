@@ -1,0 +1,11 @@
+# node_modules est réinstallé par `npm ci` dans l'image ; aucune vidéo dans l'image.
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.mp4
+*.mov
+*.avi
+.env
+.env.*
+!.env.example

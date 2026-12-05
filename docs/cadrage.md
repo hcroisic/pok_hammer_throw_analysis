@@ -388,7 +388,7 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 
 | # | Bloc | Tâche | Estimé (h) | Réel (h) | Statut |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Sprint 0 — Démarrage | Dépôt, squelettes API et front, Docker Compose, `AGENTS.md` | 0,5 |  | En cours : Docker Compose manquant |
+| 1 | Sprint 0 — Démarrage | Dépôt, squelettes API et front, Docker Compose, `AGENTS.md` | 0,5 |  | Fait |
 | 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 |  | À faire |
 | 3 | Sprint 0 — Démarrage | Spike MediaPipe : part d'images visibles à travers le filet, pieds compris, temps de traitement, inversions ; go/no-go | 1 |  | Fait : go conditionnel (poignets sous le seuil de 70 % : au tournage, au moins un poignet visible sur ≥ 80 % des images à ± 0,1 s des points bas ; filet et niveau de caméra à vérifier aussi) |
 | 4 | Sprint 1 — Pipeline | Pose 3D et détection des occlusions (M2) | 2 |  | À faire |

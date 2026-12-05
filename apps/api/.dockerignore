@@ -1,0 +1,14 @@
+# Rien de local ni de personnel dans l'image (vie privée : aucune vidéo).
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+tests/
+scripts/
+*.mp4
+*.mov
+*.avi
+.env
+.env.*
+!.env.example
