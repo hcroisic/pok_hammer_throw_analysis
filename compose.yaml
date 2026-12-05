@@ -5,10 +5,12 @@ services:
   api:
     build: apps/api
     # Fichiers écrits dans ./data au nom de l'utilisateur de l'hôte, pas de root
-    # (sinon `make dev` ne pourrait plus les modifier ni les supprimer).
-    user: "${UID:-1000}:${GID:-1000}"
+    # (sinon `make dev` ne pourrait plus les modifier ni les supprimer). `make up` passe
+    # HOST_UID/HOST_GID (bash n'exporte pas UID) ; sans eux, 1000:1000.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    # Ports liés à 127.0.0.1 : rien n'est exposé au réseau local (vidéos d'athlètes).
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file:
       - path: .env
         required: false
@@ -31,7 +33,7 @@ services:
   front:
     build: apps/front
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     depends_on:
       api:
         condition: service_healthy

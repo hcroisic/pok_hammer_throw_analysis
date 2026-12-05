@@ -19,7 +19,11 @@
   - `libgles2` et `libegl1` installées dans l'image (sinon `OSError: libGLESv2.so.2`, T03) ;
     `libgl1` et `libglib2.0-0` aussi : le `cv2` amené par mediapipe (opencv-contrib-python, non
     headless) lie `libGL.so.1` et `libgthread-2.0.so.0` (vérifié avec `ldd`).
-  - API lancée sous `${UID:-1000}:${GID:-1000}` : les fichiers de `./data` restent à l'utilisateur.
+  - API lancée sous `${HOST_UID:-1000}:${HOST_GID:-1000}`, passés par `make up` (bash n'exporte
+    pas `UID`) : les fichiers de `./data` restent à l'utilisateur. `make up` crée `data/models`
+    avant le montage (sinon Docker crée `data/` au nom de root).
+  - Ports liés à `127.0.0.1` seulement : rien n'est exposé au réseau local (vie privée).
+  - `.dockerignore` et `.gitignore` : extensions vidéo en majuscules aussi (`IMG_xxxx.MOV`).
   - `.env*` exclus des contextes de build ; `env_file` en forme longue → Compose ≥ 2.24.
   - uv épinglé (0.13.7, comme en local) ; dépendances installées avant le code pour le cache.
   - `./data` monté en bind, jamais copié dans une image ; `.dockerignore` exclut les vidéos.

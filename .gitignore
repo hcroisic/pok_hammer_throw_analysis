@@ -14,6 +14,13 @@ data/
 *.mp4
 *.mov
 *.avi
+*.MP4
+*.MOV
+*.AVI
+*.m4v
+*.M4V
+*.mkv
+*.webm
 
 # Python
 .venv/

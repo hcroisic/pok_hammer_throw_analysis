@@ -22,7 +22,8 @@ dev-front:
 	cd $(FRONT) && npm run dev
 
 up: ## lance l'API et le front dans Docker (docker compose up --build)
-	docker compose up --build
+	mkdir -p data/models
+	HOST_UID=$$(id -u) HOST_GID=$$(id -g) docker compose up --build
 
 down: ## arrête les conteneurs Docker
 	docker compose down

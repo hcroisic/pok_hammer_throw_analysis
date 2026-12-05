@@ -22,8 +22,10 @@ make up         # docker compose up --build : API http://localhost:8000/health �
 make down       # arrête les conteneurs
 ```
 
-Prérequis : Docker avec Compose ≥ 2.24. Créer `data/` avant le premier `make up` (sinon Docker
-le crée au nom de root) ; l'API y écrit sous l'utilisateur 1000 (ou `UID`/`GID` exportés). Sous WSL, activer l'intégration de la distribution dans
+Prérequis : Docker avec Compose ≥ 2.24. Passer par `make up` : il crée `data/` (sinon Docker le
+crée au nom de root) et lance l'API sous ton utilisateur ; un `docker compose up` direct la lance
+sous 1000:1000 (ou `HOST_UID`/`HOST_GID` exportés). Les ports ne sont ouverts que sur
+`127.0.0.1`. Sous WSL, activer l'intégration de la distribution dans
 Docker Desktop (*Settings → Resources → WSL integration*). Le dossier `data/` est monté dans le
 conteneur de l'API, jamais copié dans l'image : les vidéos restent sur la machine. Le modèle
 MediaPipe (`pose_landmarker_heavy.task`) y est attendu dans `data/models/`.

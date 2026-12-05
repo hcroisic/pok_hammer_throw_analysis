@@ -15,7 +15,7 @@ rétrospective (tâche 16) et l'exposé.
 - Visibilité ≥ 0,5 : chevilles 100 %, talons 100 %, pointes 100 %, poignets G 65,8 % / D 24,8 %
 - Temps : environ 46 ms/image (médiane), p95 de 53 ms
 - Inversions G/D : pieds inversés entre les images 85 et 135 (3,4 à 5,4 s), au dos à la caméra
-- Décision : **go**. MediaPipe suit l'athlète sur 100 % des images. S1 passe en Must. Nouvelle
+- Décision : **go conditionnel** (condition sur les poignets ci-dessous). MediaPipe suit l'athlète sur 100 % des images. S1 passe en Must. Nouvelle
   cible de temps : un lancer de 8 s à 240 i/s analysé en moins de 2 min (p95) avec Heavy ; Full
   ne sera testé que si la cible n'est pas tenue sur les vidéos à 240 i/s.
 - Go **conditionnel** : signal d'alerte franchi sur les poignets (G 65,8 %, D 24,8 % < 70 %).
