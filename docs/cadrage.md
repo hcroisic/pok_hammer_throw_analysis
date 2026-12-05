@@ -62,7 +62,7 @@ Cinq besoins fonctionnels et neuf exigences chiffrées cadrent le MVP. Les seuil
 | --- | --- | --- |
 | Qualité d'entrée | 120 à 240 images/s ; trépied à hauteur de hanche, sans suivre le mouvement ; mise au point et exposition verrouillées ; en journée. Sous 120 images/s, le timing des appuis est marqué « imprécis » | Entraîneuse : à 240 images/s, une image dure environ 4 ms, à 60 c'est trop grossier ; protocole de recherche à 60 images/s et 1/1600 s dans [Frontiers, 2024](https://www.frontiersin.org/journals/bioengineering-and-biotechnology/articles/10.3389/fbioe.2024.1449465/full) |
 | Réactivité | `POST /analyses` répond en moins de 2 s après la fin de l'envoi | Cours de System design, duel 3 : ne pas bloquer une requête |
-| Temps de traitement | p95 ≤ 3 × la durée de la vidéo sur un portable sans GPU | Cible à confirmer au sprint 0 |
+| Temps de traitement | Un lancer de 8 s à 240 images/s (1 920 images) analysé en moins de 2 min (p95) sur le PC de développement, sans GPU, modèle Heavy | Spike du sprint 0 (T03) : environ 46 ms par image sur une vidéo en 640×360 (à remesurer en 1080p), soit environ 1 min 30 s. Le modèle Full ne sera testé que si la cible n'est pas tenue sur les vidéos à 240 images/s |
 | Qualité des données | Aucun trou de plus de 100 ms interpolé ; 100 % des points interpolés signalés | Section 5 |
 | Exactitude des calculs | Vitesse à ± 1 %, avance du pied droit à ± 1 image, rayon à ± 1 cm sur trajectoires synthétiques | Tests unitaires (section 8) |
 | Capacité | Vidéo ≤ 30 s réelles et ≤ 300 Mo ; une analyse à la fois | Usage d'un club : un lancer, moulinets compris, tient en quelques secondes |
@@ -72,7 +72,7 @@ Cinq besoins fonctionnels et neuf exigences chiffrées cadrent le MVP. Les seuil
 
 ## 3. Périmètre du MVP (MoSCoW)
 
-Le MVP tient en 5 « Must » : déposer, extraire la pose, interpoler, repérer les appuis et calculer, afficher. Le quota de 5 suit le conseil du cours ; les « Should » entrent dans les 3 h restantes, dans l'ordre du tableau. Après l'entretien avec l'entraîneuse, le timing du pied droit passe devant le X-factor.
+Le MVP tient en 6 « Must » : déposer, extraire la pose, corriger les inversions gauche/droite, interpoler, repérer les appuis et calculer, afficher. Le cours conseille un quota de 5 ; il est dépassé d'un cran parce que le spike a fait remonter S1 (voir sous le tableau). Les « Should » restants entrent dans les 2 h restantes, dans l'ordre du tableau. Après l'entretien avec l'entraîneuse, le timing du pied droit passe devant le X-factor.
 
 | # | Fonctionnalité | Priorité | Sprint | Effort estimé |
 | --- | --- | --- | --- | --- |
@@ -81,7 +81,7 @@ Le MVP tient en 5 « Must » : déposer, extraire la pose, interpoler, repérer 
 | M3 | Interpolation par spline cubique des trous ≤ 100 ms, points marqués | Must | 1 | 1 h |
 | M4 | Poses et levers du pied droit, points bas des mains, métriques par tour | Must | 1 | 2,5 h |
 | M5 | Page de résultats : tableau par tour et courbes, zones interpolées visibles | Must | 2 | 3 h |
-| S1 | Correction des inversions gauche/droite, pour suivre le bon pied | Should | 1 | 1 h |
+| S1 | Correction des inversions gauche/droite, pour suivre le bon pied | Must | 1 | 1 h |
 | S2 | Vidéo avec squelette, poses du pied et points bas repérés | Should | 2 | 1,5 h |
 | S3 | Suppression d'une analyse et de sa vidéo | Should | 2 | 0,5 h |
 | C1 | X-factor exploratoire (« devancer le marteau »), peu fiable avec une seule caméra | Could | — | — |
@@ -94,7 +94,7 @@ Le MVP tient en 5 « Must » : déposer, extraire la pose, interpoler, repérer 
 | W3 | Analyse en temps réel depuis la caméra | Won't | — | — |
 | W4 | Prédiction de la distance du lancer | Won't | — | — |
 
-S1 peut remonter en Must si le spike du sprint 0 montre des inversions gauche/droite : sans elle, l'app suivrait le mauvais pied.
+S1 est remontée en Must à l'issue du spike du sprint 0 (T03) : des inversions gauche/droite des pieds y sont observées (images 85 à 135) avec une visibilité d'environ 0,95, que le seuil de visibilité ne détecte pas. Sans S1, l'app suivrait le mauvais pied.
 
 ## 4. Use cases, règles et critères d'acceptance
 
@@ -377,7 +377,7 @@ Sept KPI disent si le POK a réussi ; chacun a une cible et une action prévue s
 | Produit | Analyses abouties sur les lancers filmés selon le protocole | ≥ 9 sur 10 | Revoir le protocole de tournage (angle, distance, cadence) avant de toucher au code |
 | Produit | Part d'images fiables par lancer, ni interpolées ni exclues | ≥ 85 % | Passer à 120 images/s ou changer l'angle de la caméra |
 | Produit | L'entraîneuse et deux athlètes retrouvent seuls le tour où le pied droit se pose trop tard | 3 testeurs sur 3, sans aide | Annoter les courbes par tour, simplifier la page |
-| Technique | Temps de traitement, p95 | ≤ 3 × la durée de la vidéo | Réduire l'entrée à 720p, passer au modèle Full |
+| Technique | Temps de traitement, p95 | < 2 min pour un lancer de 8 s à 240 images/s, modèle Heavy | Réduire l'entrée à 720p ; passer au modèle Full seulement si la cible n'est toujours pas tenue à 240 images/s |
 | Technique | Erreur d'interpolation médiane (masquage artificiel, trous ≤ 100 ms) | ≤ 2 cm | Baisser le seuil de trou maximal |
 | Technique | Temps de réponse de `POST /analyses`, hors envoi | < 2 s | Vérifier que rien de lourd ne tourne dans la requête |
 | Technique | Écart entre poses du pied détectées et repérées à la main | ≤ 2 images, soit 8 ms à 240 images/s | Revoir les seuils de détection, ou filmer de côté |
@@ -388,9 +388,9 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 
 | # | Bloc | Tâche | Estimé (h) | Réel (h) | Statut |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Sprint 0 — Démarrage | Dépôt, squelettes API et front, Docker Compose, `AGENTS.md` | 0,5 |  | À faire |
+| 1 | Sprint 0 — Démarrage | Dépôt, squelettes API et front, Docker Compose, `AGENTS.md` | 0,5 |  | En cours : Docker Compose manquant |
 | 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 |  | À faire |
-| 3 | Sprint 0 — Démarrage | Spike MediaPipe : part d'images visibles à travers le filet, pieds compris, temps de traitement, inversions ; go/no-go | 1 |  | À faire |
+| 3 | Sprint 0 — Démarrage | Spike MediaPipe : part d'images visibles à travers le filet, pieds compris, temps de traitement, inversions ; go/no-go | 1 |  | Fait : go conditionnel (poignets sous le seuil de 70 % : au tournage, au moins un poignet visible sur ≥ 80 % des images à ± 0,1 s des points bas ; filet et niveau de caméra à vérifier aussi) |
 | 4 | Sprint 1 — Pipeline | Pose 3D et détection des occlusions (M2) | 2 |  | À faire |
 | 5 | Sprint 1 — Pipeline | Correction des inversions gauche/droite (S1) | 1 |  | À faire |
 | 6 | Sprint 1 — Pipeline | Interpolation par spline et marquage (M3) | 1 |  | À faire |
@@ -425,7 +425,7 @@ Le risque principal est la qualité de la pose sur un athlète qui tourne vite. 
 | Lumière : nuit vers 17 h en novembre | Ralenti sombre et bruité | Filmer en journée, en pleine lumière |
 | Flou de bougé | Visibilité basse sur les poignets aux vitesses élevées | Ralenti à 240 images/s, obturation rapide |
 | Vidéos sous 120 images/s | Cadence de capture déclarée | Accepter, timing marqué « imprécis » (règle R9) |
-| Traitement trop long | p95 supérieur à 3 × la durée de la vidéo | Entrée en 720p, modèle Full |
+| Traitement trop long | p95 supérieur à 2 min pour un lancer de 8 s à 240 images/s | Entrée en 720p, puis modèle Full si la cible n'est toujours pas tenue |
 | Paquet `mediapipe` indisponible pour l'architecture de l'image Docker | Échec du build | API dans un environnement virtuel, front seul dans Docker |
 | Plusieurs personnes dans le champ | Le squelette saute d'une personne à l'autre | Recadrer sur le cercle avant l'inférence |
 | Dépassement des 20 h | Plus de 2 h de retard à la fin du sprint 1 | Couper S3, puis S2 |
