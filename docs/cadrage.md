@@ -392,7 +392,7 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 | 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 |  | À faire |
 | 3 | Sprint 0 — Démarrage | Spike MediaPipe : part d'images visibles à travers le filet, pieds compris, temps de traitement, inversions ; go/no-go | 1 |  | Fait : go conditionnel (poignets sous le seuil de 70 % : au tournage, au moins un poignet visible sur ≥ 80 % des images à ± 0,1 s des points bas ; filet et niveau de caméra à vérifier aussi) |
 | 4 | Sprint 1 — Pipeline | Pose 3D et détection des occlusions (M2) | 2 |  | Fait |
-| 5 | Sprint 1 — Pipeline | Correction des inversions gauche/droite (S1) | 1 |  | À faire |
+| 5 | Sprint 1 — Pipeline | Correction des inversions gauche/droite (S1) | 1 |  | Fait pour les échanges brutaux ; miroir face/dos reporté à la tâche 7 (rôle des pieds) |
 | 6 | Sprint 1 — Pipeline | Interpolation par spline et marquage (M3) | 1 |  | À faire |
 | 7 | Sprint 1 — Pipeline | Poses et levers du pied droit, points bas, métriques par tour (M4) | 2,5 |  | À faire |
 | 8 | Sprint 1 — Pipeline | Repérage manuel des appuis sur une vidéo, image par image | 0,5 |  | À faire |
@@ -421,6 +421,7 @@ Le risque principal est la qualité de la pose sur un athlète qui tourne vite. 
 | Pas de caméra à 120-240 images/s sous la main | Matériel | Mode ralenti d'un téléphone récent, le tien ou celui d'un coéquipier ; sinon des vidéos en ligne dont la cadence de capture est indiquée |
 | Ralenti exporté à 30 images/s | Durées de tour de plusieurs secondes | Cadence de capture déclarée à l'envoi (règle R8) |
 | MediaPipe perd l'athlète ou inverse gauche et droite à chaque tour | Spike : moins de 70 % d'images visibles sur poignets, épaules, hanches et pieds | Correction par continuité (S1), puis un autre angle ; en dernier recours, un modèle 2D (YOLO-pose, RTMPose), le timing des appuis restant mesurable |
+| MediaPipe met l'athlète en miroir face/dos : squelette cohérent, gauche et droite échangés sur tout le corps, sans saut | T05 : aucun échange détecté alors que le spike voit les pieds inversés (Tokyo, images 85 à 135) ; visibilité du nez à 1,0 de dos | Identifier le pied droit par son rôle : chez un droitier, le pied gauche pivote au sol, le droit se lève et se repose à chaque tour (mouvement vertical, insensible au miroir), avec le repérage des appuis (tâche 7) |
 | Filet devant l'objectif | Visibilité basse, squelette instable | Mise au point verrouillée sur l'athlète ; comparer vue de côté et vue de derrière au spike |
 | Lumière : nuit vers 17 h en novembre | Ralenti sombre et bruité | Filmer en journée, en pleine lumière |
 | Flou de bougé | Visibilité basse sur les poignets aux vitesses élevées | Ralenti à 240 images/s, obturation rapide |

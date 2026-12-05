@@ -10,6 +10,18 @@ rétrospective (tâche 16) et l'exposé.
 - Temps : … h (à reporter dans « Réel (h) » de la fiche)
 
 
+## 2026-12-06 — Sprint 1, T05 inversions gauche/droite
+- Fait : `fix_left_right_swaps` (coût direct vs croisé par groupe jambe, rapport 0,5 + gain
+  > 5 cm par paire, référence corrigée datée ≤ 100 ms, avant `mark_missing`) ; 4 tests, 49 au total.
+- Constat sur vraie vidéo : 0 échange sur Tokyo et Hindelang. L'« inversion » du spike n'est pas
+  un échange brutal mais un **miroir face/dos** de tout le squelette, sans saut (cheville G
+  0,566 → 0,566 entre les images 84 et 85). Repère visage écarté : nez à 1,0 de dos.
+- Décision : pied droit identifié par son rôle (pivot G au sol, D qui se lève et se repose),
+  avec le repérage des appuis en T07 ; risque ajouté au cadrage (section 11).
+- Prochaine étape : T06, interpolation par spline et marquage (M3).
+- Temps : … h (à reporter dans « Réel (h) » de la fiche)
+
+
 ## 2026-12-05 — Sprint 0 → 1, T01b Docker Compose et T04 pose + occlusions
 - Fait : sprint 0 clos (go conditionnel noté, Docker Compose vérifié, PR #2 fusionnée).
   T04 : `estimate_pose` (MediaPipe injecté, R8, `PoseSequence`) et `mark_missing` (visibilité

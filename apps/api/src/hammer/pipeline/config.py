@@ -9,3 +9,20 @@ MAX_LANDMARK_SPEED_MPS: float = 20.0
 # Cadence de capture maximale supportée (en images/s)
 # Contrainte MediaPipe : timestamp_ms entier strictement croissant (int(i * 1000 / fps)).
 MAX_CAPTURE_FPS: float = 1000.0
+
+
+# Correction des inversions gauche/droite (T05 — seuils à valider en T09)
+SWAP_COST_RATIO: float = 0.5
+SWAP_MIN_GAIN_M: float = 0.05  # gain moyen minimal par paire valide (en mètres)
+# Plafond d'interpolation par spline cubique de R2 (100 ms) : impose une cadence > 10 i/s
+# (en pratique >= 25 i/s ; sous 10 i/s, aucune référence n'est assez fraîche pour voter).
+SWAP_MAX_REF_AGE_S: float = 0.1
+
+# Paires symétriques (gauche, droite) de la jambe dans MediaPipe Pose
+LEG_LANDMARK_PAIRS: tuple[tuple[int, int], ...] = (
+    (25, 26),  # genoux
+    (27, 28),  # chevilles
+    (29, 30),  # talons
+    (31, 32),  # pointes de pieds
+)
+DEFAULT_SWAP_GROUPS: tuple[tuple[tuple[int, int], ...], ...] = (LEG_LANDMARK_PAIRS,)
