@@ -1,0 +1,22 @@
+# Rien de local ni de personnel dans l'image (vie privée : aucune vidéo).
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+tests/
+scripts/
+*.mp4
+*.mov
+*.avi
+# Vidéos : les motifs distinguent la casse (IMG_0420.MOV d'iPhone).
+*.MP4
+*.MOV
+*.AVI
+*.m4v
+*.M4V
+*.mkv
+*.webm
+.env
+.env.*
+!.env.example

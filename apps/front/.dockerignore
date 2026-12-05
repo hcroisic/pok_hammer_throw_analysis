@@ -1,0 +1,19 @@
+# node_modules est réinstallé par `npm ci` dans l'image ; aucune vidéo dans l'image.
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.mp4
+*.mov
+*.avi
+# Vidéos : les motifs distinguent la casse (IMG_0420.MOV d'iPhone).
+*.MP4
+*.MOV
+*.AVI
+*.m4v
+*.M4V
+*.mkv
+*.webm
+.env
+.env.*
+!.env.example

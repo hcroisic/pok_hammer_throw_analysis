@@ -1,0 +1,39 @@
+# `docker compose up --build` (ou `make up`) : API sur :8000, front sur :5173.
+# Les vidéos et les résultats restent dans ./data sur la machine : ils sont montés, jamais copiés
+# dans une image (vie privée).
+services:
+  api:
+    build: apps/api
+    # Fichiers écrits dans ./data au nom de l'utilisateur de l'hôte, pas de root
+    # (sinon `make dev` ne pourrait plus les modifier ni les supprimer). `make up` passe
+    # HOST_UID/HOST_GID (bash n'exporte pas UID) ; sans eux, 1000:1000.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    # Ports liés à 127.0.0.1 : rien n'est exposé au réseau local (vidéos d'athlètes).
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      # Pas de curl dans l'image slim : on interroge /health avec Python.
+      test:
+        - CMD
+        - /app/.venv/bin/python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  front:
+    build: apps/front
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      api:
+        condition: service_healthy

@@ -3,7 +3,7 @@
 API   := apps/api
 FRONT := apps/front
 
-.PHONY: help setup dev dev-api dev-front test test-api test-front test-one lint format typecheck check
+.PHONY: help setup dev dev-api dev-front up down test test-api test-front test-one lint format typecheck check
 
 help: ## liste les commandes
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## / : /'
@@ -20,6 +20,13 @@ dev-api:
 
 dev-front:
 	cd $(FRONT) && npm run dev
+
+up: ## lance l'API et le front dans Docker (docker compose up --build)
+	mkdir -p data/models
+	HOST_UID=$$(id -u) HOST_GID=$$(id -g) docker compose up --build
+
+down: ## arrête les conteneurs Docker
+	docker compose down
 
 test: test-api test-front ## lance toute la suite de tests
 
