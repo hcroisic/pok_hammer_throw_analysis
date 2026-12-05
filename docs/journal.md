@@ -10,6 +10,16 @@ rétrospective (tâche 16) et l'exposé.
 - Temps : … h (à reporter dans « Réel (h) » de la fiche)
 
 
+## 2026-12-05 — Sprint 0 → 1, T01b Docker Compose et T04 pose + occlusions
+- Fait : sprint 0 clos (go conditionnel noté, Docker Compose vérifié, PR #2 fusionnée).
+  T04 : `estimate_pose` (MediaPipe injecté, R8, `PoseSequence`) et `mark_missing` (visibilité
+  ≥ 0,5, sauts > 20 m/s avec confirmation par le point suivant) ; 45 tests, sans vraie vidéo.
+- Bloqué : rien. Pièges trouvés en route : `np.nan < 0.5` vaut False ; Δt réel après un trou ;
+  empoisonnement de la référence ; `CAP_PROP_FRAME_COUNT` n'est qu'une estimation.
+- Prochaine étape : T05, correction des inversions gauche/droite (S1) ; tournage (tâche 2).
+- Temps : … h (à reporter dans « Réel (h) » de la fiche)
+
+
 ## 2026-12-04 — Sprint 0, T03 spike MediaPipe
 - Vidéo : tokyo2020-qualif.mp4 (25 i/s, 640×360)
 - Visibilité ≥ 0,5 : chevilles 100 %, talons 100 %, pointes 100 %, poignets G 65,8 % / D 24,8 %
