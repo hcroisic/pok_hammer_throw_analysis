@@ -236,13 +236,9 @@ def main() -> None:
     if frame_idx == 0:
         raise RuntimeError("Aucune image lue dans la vidéo.")
 
-    steady_times = (
-        inference_times_ms[1:] if len(inference_times_ms) > 1 else inference_times_ms
-    )
+    steady_times = inference_times_ms[1:] if len(inference_times_ms) > 1 else inference_times_ms
     p95_ms = (
-        statistics.quantiles(steady_times, n=20)[18]
-        if len(steady_times) >= 2
-        else steady_times[0]
+        statistics.quantiles(steady_times, n=20)[18] if len(steady_times) >= 2 else steady_times[0]
     )
     indexed_steady = [(i, t) for i, t in enumerate(inference_times_ms) if i >= 1]
     slowest_frames = sorted(indexed_steady, key=lambda item: item[1], reverse=True)[:5]
@@ -253,17 +249,12 @@ def main() -> None:
         f"({100.0 * detected_frames / frame_idx:.1f} %)"
     )
     print(f"Temps image 0 (cold)   : {inference_times_ms[0]:.1f} ms")
-    print(
-        f"Temps médian (i >= 1)  : {statistics.median(steady_times):.1f} ms "
-        "(inclut BGR->RGB)"
-    )
+    print(f"Temps médian (i >= 1)  : {statistics.median(steady_times):.1f} ms (inclut BGR->RGB)")
     print(f"Temps moyen  (i >= 1)  : {statistics.mean(steady_times):.1f} ms")
     print(f"Temps p95    (i >= 1)  : {p95_ms:.1f} ms")
     print(
         "Top 5 images lentes    : "
-        + ", ".join(
-            f"#{i} ({i / CAPTURE_FPS:.2f}s : {t:.1f} ms)" for i, t in slowest_frames
-        )
+        + ", ".join(f"#{i} ({i / CAPTURE_FPS:.2f}s : {t:.1f} ms)" for i, t in slowest_frames)
     )
 
     print(f"\nVisibilité >= {VISIBILITY_THRESHOLD} (sur toutes les images) :")
