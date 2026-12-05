@@ -96,3 +96,19 @@
     (le plus grave : elles faussent les métriques en silence et la pente de l'interpolation T06,
     −19,2 m/s au lieu de +4,8 m/s) et 4 bonnes rejetées (trou de 16,7 ms, interpolé et signalé, R1).
     Sur un écart constant de 0,50 m, le filtre se « répare » après 0,50 / 20 = 25 ms (6 images).
+- Résultats sur les vidéos de référence (2026-12-05, Heavy, CPU, script jetable hors dépôt) :
+
+  | | Tokyo 2020 (25 i/s) | Hindelang (240 i/s, fichier à 29,97) |
+  | --- | --- | --- |
+  | Durée réelle (R8) | 6,40 s | 8,85 s (71 s selon le fichier) |
+  | Calcul | 8,2 s (51 ms/image) | 98 s (46 ms/image) |
+  | Pieds fiables après T04 | 100 % | 96,9 à 97,8 % |
+  | Sauts rejetés (pieds) | 0 | 37 à 55 par groupe |
+  | Plus long trou (pieds) | — | 100 ms |
+  | Poignets G / D | 65,8 % / 24,8 % | 34,4 % / 67,5 % |
+  | Au moins un poignet | 77,6 % | 77,2 % (< 80 % du go conditionnel) |
+
+  À 25 i/s, le filtre des sauts est quasi inopérant (20 m/s = 80 cm par image). Les rejets à
+  240 i/s restent à confirmer (vraies erreurs ou mouvements rapides ?) : validation T09.
+  Question ouverte : `pose_world_landmarks` est centré sur le milieu des hanches, donc les
+  vitesses filtrées sont relatives au bassin.

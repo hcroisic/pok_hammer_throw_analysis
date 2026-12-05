@@ -16,6 +16,16 @@ rétrospective (tâche 16) et l'exposé.
   ≥ 0,5, sauts > 20 m/s avec confirmation par le point suivant) ; 45 tests, sans vraie vidéo.
 - Bloqué : rien. Pièges trouvés en route : `np.nan < 0.5` vaut False ; Δt réel après un trou ;
   empoisonnement de la référence ; `CAP_PROP_FRAME_COUNT` n'est qu'une estimation.
+- T04 sur les vidéos de référence (vrai MediaPipe Heavy) :
+  - Tokyo 2020 (25 i/s, 161 images, 6,40 s) : 51 ms/image ; pieds 100 % ; poignets G 65,8 % /
+    D 24,8 % ; aucun saut rejeté (à 25 i/s, 20 m/s = 80 cm par image) ; inversion des pieds
+    (images 85-135) non détectée, comme prévu (T05).
+  - Hindelang (240 i/s exportée à 29,97 : 2 126 images, 8,85 s réelles au lieu de 71 s, R8) :
+    98 s de calcul (46 ms/image, cible < 2 min tenue sur un passage) ; pieds 96,9-97,8 %
+    après T04, 37 à 55 sauts rejetés par groupe, plus long trou 100 ms (interpolable, R2) ;
+    poignets G 34,4 % / D 67,5 %, trous jusqu'à 1,8 s.
+  - ⚠️ Au moins un poignet fiable : 77,6 % (Tokyo) et 77,2 % (Hindelang), sous les 80 % du go
+    conditionnel (mesuré sur toute la vidéo, pas à ± 0,1 s des points bas : à refaire en T07).
 - Prochaine étape : T05, correction des inversions gauche/droite (S1) ; tournage (tâche 2).
 - Temps : … h (à reporter dans « Réel (h) » de la fiche)
 
