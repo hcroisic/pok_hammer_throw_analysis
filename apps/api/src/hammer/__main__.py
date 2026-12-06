@@ -1,6 +1,7 @@
 """Point d'entrée de la ligne de commande : `uv run python -m hammer --help`.
 
-Sous-commandes : `info` (métadonnées d'une vidéo, T01) ; `analyze` arrive avec les tickets suivants.
+Sous-commandes : `info` (métadonnées d'une vidéo, T01) ; `annotate` (repérage manuel image par
+image, tâche 8) ; `analyze` arrive avec les tickets suivants.
 """
 
 import argparse
@@ -23,6 +24,16 @@ def positive_float(text: str) -> float:
     return value
 
 
+def non_negative_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"entier attendu, reçu {text!r}") from exc
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"doit être >= 0, reçu {text!r}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hammer", description=__doc__)
     parser.add_argument("--version", action="version", version=f"hammer {__version__}")
@@ -36,6 +47,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="N",
         help="cadence de capture réelle en images/s (ralenti) ; prime sur celle du fichier (R8)",
+    )
+
+    annotate = subparsers.add_parser(
+        "annotate", help="lecteur image par image pour repérer poses et levers (tâche 8)"
+    )
+    annotate.add_argument("video", type=Path, help="chemin de la vidéo")
+    annotate.add_argument(
+        "--capture-fps",
+        type=positive_float,
+        required=True,
+        metavar="N",
+        help="cadence de capture réelle en images/s, pour afficher les temps (R8)",
+    )
+    annotate.add_argument(
+        "--start", type=non_negative_int, default=0, metavar="I", help="image de départ"
     )
     return parser
 
@@ -63,6 +89,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "info":
         return run_info(args.video, args.capture_fps)
+    if args.command == "annotate":
+        from hammer.annotate import run_annotate  # import tardif : ouvre une fenêtre Qt
+
+        return run_annotate(args.video, args.capture_fps, args.start)
     parser.print_help()
     return 0
 

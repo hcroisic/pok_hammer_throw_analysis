@@ -1,0 +1,28 @@
+# T08 — Repérage manuel des appuis, image par image
+- Mode : PRODUIRE pour l'outil (`hammer annotate`, hors pipeline) ; l'annotation elle-même est
+  faite par l'étudiant (vérité terrain, `apps/api/tests/fixtures/reference/` en lecture seule pour
+  l'agent).
+- Départ : aucune vérité terrain. T07a (poses et levers du pied droit) a besoin de valeurs réelles
+  pour mesurer |Δy| aux vrais instants (H9) et pour la validation (T09, cadrage section 5).
+- Action : outil `uv run python -m hammer annotate <vidéo> --capture-fps N [--start I]` (depuis
+  `apps/api`) ; repérage des poses et levers du pied droit sur Hindelang (240 i/s).
+- Résultat attendu : `apps/api/tests/fixtures/reference/hindelang-240fps.json` au format du
+  README du dossier, écrit par l'étudiant.
+- Vérification : `make check` vert ; numéros d'image identiques à ceux du pipeline (2126 images
+  lues sur Hindelang, comme `estimate_pose`).
+- Hors périmètre : squelette MediaPipe affiché (biaiserait la vérité terrain), écriture
+  automatique dans `fixtures/reference/`.
+- Décisions :
+  - Décodage séquentiel unique, images gardées en JPEG en mémoire (Hindelang : 2,1 s, 113 Mo) :
+    même numérotation que `estimate_pose` ; `CAP_PROP_POS_FRAMES` est imprécis sur certains codecs.
+  - L'outil n'écrit rien : il imprime le JSON à la fermeture ; un lever sans pose avant (vidéo qui
+    commence pied posé) ou une pose sans lever après gardent l'autre champ à `null`.
+  - Touches : `d`/`a` ±1, `w`/`s` ±10, `t` pose, `l` lever, `u` annuler, `p` numéro, `x`/Échap
+    quitter ; temps affiché = numéro / cadence de capture (R8).
+- Protocole d'annotation (à suivre par l'étudiant) :
+  - « Posé » = premier contact du pied droit avec le sol, repéré sur la pointe (H7) ; « levé » =
+    dernière image où le pied touche encore le sol.
+  - Pied droit identifié par son comportement (celui qui se lève à chaque tour, H1), pas par la
+    couleur ou le côté de l'image.
+  - Deux passages à quelques heures d'écart : l'écart entre les deux donne la précision de
+    l'annotateur (objectif ± 1 image), à comparer à celle du détecteur en T09.
