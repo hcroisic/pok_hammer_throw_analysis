@@ -30,3 +30,9 @@
     (vérifié avec `ldd`) → `sudo apt-get install -y libsm6 libice6`, noté dans le README. Le Qt de
     `cv2` n'embarque pas de polices : avertissements `QFontDatabase` sans conséquence
     (`QT_QPA_FONTDIR` essayé, sans effet sur ce build, retiré).
+- Résultat, 1er passage (2026-12-06, Hindelang, 240 i/s) : 3 tours (pas de 4e, vérifié depuis
+  l'image 1200). Levers 1482, 1669, 1816 ; poses 1556, 1735, 1877.
+  Appui simple 308 → 275 → 254 ms ; double appui 471 → 338 ms ; tour (lever → lever) 779 → 613 ms.
+  Tout raccourcit d'un tour à l'autre, comme le décrit la littérature (H8 ; appui simple 310 →
+  230 ms chez les lanceuses de Frontiers 2024). 2e passage à faire pour la précision de
+  l'annotateur.
