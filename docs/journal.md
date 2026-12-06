@@ -19,6 +19,12 @@ rétrospective (tâche 16) et l'exposé.
 - Décision : pied droit identifié par son rôle (pivot G au sol, D qui se lève et se repose),
   avec le repérage des appuis en T07 ; risque ajouté au cadrage (section 11).
 - Prochaine étape : T06, interpolation par spline et marquage (M3).
+- T06 fait : `interpolate_short_gaps` (trou = t_après − t_avant ≤ 100 ms + tolérance flottante,
+  une spline not-a-knot par segment, 4 points min., pas d'extrapolation) ; 66 tests. Sur vidéo :
+  pieds 97,3 → 99,8 % à 240 i/s, rien à 25 i/s (1 seule image comblable) ; au moins un poignet
+  77,2 → 80,3 % à 240 i/s (seuil de 80 % du go conditionnel atteint de justesse), 78,3 % à 25 i/s.
+  CA4 et CA5 reformulés en durée de trou. Registre `docs/hypotheses-metier.md` créé.
+- Prochaine étape : T07, poses et levers du pied droit, points bas (H1, H5, H6, H7).
 - Temps : … h (à reporter dans « Réel (h) » de la fiche)
 
 
