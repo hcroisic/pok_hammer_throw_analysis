@@ -26,3 +26,6 @@
     couleur ou le côté de l'image.
   - Deux passages à quelques heures d'écart : l'écart entre les deux donne la précision de
     l'annotateur (objectif ± 1 image), à comparer à celle du détecteur en T09.
+  - Prérequis WSL (2026-12-06) : le module Qt `xcb` de `cv2` demande `libSM.so.6` et `libICE.so.6`
+    (vérifié avec `ldd`) → `sudo apt-get install -y libsm6 libice6`, noté dans le README. Le Qt de
+    `cv2` n'embarque pas de polices : `QT_QPA_FONTDIR` pointé vers DejaVu du système s'il existe.
