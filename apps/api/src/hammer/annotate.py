@@ -10,7 +10,6 @@ de `tests/fixtures/reference/`, et l'étudiant les y recopie lui-même (vérité
 """
 
 import json
-import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +24,6 @@ from hammer.video import VideoError
 EventKind = Literal["touchdown", "takeoff"]
 
 WINDOW_NAME = "hammer annotate"
-SYSTEM_FONT_DIR = Path("/usr/share/fonts/truetype/dejavu")
 NAV_STEPS: dict[int, int] = {ord("d"): 1, ord("a"): -1, ord("w"): 10, ord("s"): -10}
 KEY_PRINT = ord("p")
 KEY_TOUCHDOWN = ord("t")
@@ -175,12 +173,8 @@ def run_annotate(video: Path, capture_fps: float, start: int = 0) -> int:
     n_frames = len(frames)
     print(f"{n_frames} images. {HELP_TEXT}", flush=True)
 
-    # Le Qt de opencv-contrib-python n'embarque pas de polices : on lui indique celles du système
-    # (sinon un avertissement « QFontDatabase » par affichage ; le texte de l'image, lui, est
-    # dessiné par cv2.putText et n'en dépend pas).
-    if SYSTEM_FONT_DIR.is_dir():
-        os.environ.setdefault("QT_QPA_FONTDIR", str(SYSTEM_FONT_DIR))
-
+    # Le Qt de opencv-contrib-python n'embarque pas de polices : il affiche des avertissements
+    # « QFontDatabase » sans conséquence (le texte de l'image est dessiné par cv2.putText).
     index = min(max(start, 0), n_frames - 1)
     events: list[Event] = []
     cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
