@@ -130,8 +130,8 @@ R7 est née du détecteur de trou du cours : le critère CA2 ne se rattachait à
 | CA1 | UC1 | R4 | l'API démarrée | je dépose une vidéo MP4 de 8 s à 120 images/s | je reçois `202` et un identifiant en moins de 2 s après l'envoi ; la page affiche « En file » |
 | CA2 | UC1 | R7 | aucune analyse en cours | je dépose un fichier `.txt` | l'API répond `415`, l'écran affiche « Format non supporté (MP4 ou MOV) » et aucune analyse n'est créée |
 | CA3 | UC2 | R4 | une analyse au statut `processing` | le traitement se termine | la page passe à « Terminée » sans rechargement, en moins de 2 s, et le suivi s'arrête |
-| CA4 | UC3 | R1, R2 | une vidéo à 120 images/s où le poignet droit est masqué 6 images (50 ms) | l'analyse se termine | ces 6 images sont interpolées, hachurées sur la courbe et marquées `interpolated: true` |
-| CA5 | UC3 | R2, R3 | un masquage de 40 images (333 ms) | l'analyse se termine | la courbe est interrompue, aucune valeur n'est inventée et le tour concerné porte « faible confiance » |
+| CA4 | UC3 | R1, R2 | une vidéo à 120 images/s où le poignet droit est masqué 6 images (trou de 58 ms, de la dernière image fiable avant à la première après) | l'analyse se termine | ces 6 images sont interpolées, hachurées sur la courbe et marquées `interpolated: true` |
+| CA5 | UC3 | R2, R3 | un masquage de 40 images (trou de 342 ms) | l'analyse se termine | la courbe est interrompue, aucune valeur n'est inventée et le tour concerné porte « faible confiance » |
 | CA6 | UC4 | R1 | une analyse terminée | je lis la vidéo | le squelette suit l'athlète avec au plus 1 image de décalage ; les points interpolés sont en orange |
 | CA7 | UC5 | R6 | une analyse terminée | je la supprime | `GET /analyses/{id}` répond `404` et le fichier vidéo n'existe plus |
 | CA8 | UC3 | Exactitude | un poignet synthétique sur un cercle de 0,60 m à 2 tr/s, échantillonné à 120 images/s | on calcule sa vitesse | on obtient 7,54 m/s à ± 1 % |

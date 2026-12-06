@@ -11,7 +11,7 @@ from hammer.pipeline.config import (
     SWAP_MAX_REF_AGE_S,
     SWAP_MIN_GAIN_M,
 )
-from hammer.pipeline.pose import PoseSequence
+from hammer.pipeline.pose import PoseSequence, validate_positions_and_timestamps
 
 
 def mark_missing(
@@ -196,18 +196,10 @@ def _validate_pose_arrays(
     visibilities: NDArray[np.float64],
     timestamps: NDArray[np.float64],
 ) -> tuple[int, int]:
-    if positions.ndim != 3 or positions.shape[2] != 3:
-        raise ValueError("positions doit être de dimension 3 et de forme (N, K, 3).")
-    n_frames, n_landmarks, _ = positions.shape
+    n_frames, n_landmarks = validate_positions_and_timestamps(positions, timestamps)
     if visibilities.shape != (n_frames, n_landmarks):
         raise ValueError(
             f"visibilities doit avoir la forme {(n_frames, n_landmarks)}, "
             f"reçu {visibilities.shape}."
         )
-    if timestamps.ndim != 1 or timestamps.shape[0] != n_frames:
-        raise ValueError(f"timestamps doit avoir la longueur {n_frames}.")
-    if not np.all(np.isfinite(timestamps)):
-        raise ValueError("timestamps ne doit contenir que des valeurs finies.")
-    if n_frames > 1 and not np.all(np.diff(timestamps) > 0):
-        raise ValueError("timestamps doit être strictement croissant.")
     return n_frames, n_landmarks

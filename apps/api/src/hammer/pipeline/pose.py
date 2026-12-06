@@ -114,3 +114,20 @@ def create_detector(model_path: Path) -> mp.tasks.vision.PoseLandmarker:
         running_mode=mp.tasks.vision.RunningMode.VIDEO,
     )
     return mp.tasks.vision.PoseLandmarker.create_from_options(options)
+
+
+def validate_positions_and_timestamps(
+    positions: NDArray[np.float64],
+    timestamps: NDArray[np.float64],
+) -> tuple[int, int]:
+    """Vérifie les invariants de forme et de monotonie des tableaux de pose."""
+    if positions.ndim != 3 or positions.shape[2] != 3:
+        raise ValueError("positions doit être de dimension 3 et de forme (N, K, 3).")
+    n_frames, n_landmarks, _ = positions.shape
+    if timestamps.ndim != 1 or timestamps.shape[0] != n_frames:
+        raise ValueError(f"timestamps doit avoir la longueur {n_frames}.")
+    if not np.all(np.isfinite(timestamps)):
+        raise ValueError("timestamps ne doit contenir que des valeurs finies.")
+    if n_frames > 1 and not np.all(np.diff(timestamps) > 0):
+        raise ValueError("timestamps doit être strictement croissant.")
+    return n_frames, n_landmarks

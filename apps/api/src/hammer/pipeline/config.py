@@ -26,3 +26,8 @@ LEG_LANDMARK_PAIRS: tuple[tuple[int, int], ...] = (
     (31, 32),  # pointes de pieds
 )
 DEFAULT_SWAP_GROUPS: tuple[tuple[tuple[int, int], ...], ...] = (LEG_LANDMARK_PAIRS,)
+
+# Interpolation des trous courts par spline cubique (T06 — R2)
+MAX_INTERP_GAP_S: float = 0.1  # plafond de durée d'un trou (t_apres - t_avant) en secondes
+INTERP_GAP_TOL_S: float = 1e-9  # tolérance flottante sur la frontière (ex. 12/120 s)
+INTERP_MIN_SEGMENT_POINTS: int = 4  # minimum pour une vraie spline cubique not-a-knot
