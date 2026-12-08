@@ -1,0 +1,580 @@
+import numpy as np
+import pytest
+from numpy.typing import NDArray
+
+from hammer.pipeline.events import detect_single_support_phases
+
+# Indices MediaPipe Pose utilisés par T07a
+LEFT_KNEE = 25
+RIGHT_KNEE = 26
+LEFT_ANKLE = 27
+RIGHT_ANKLE = 28
+LEFT_HEEL = 29
+RIGHT_HEEL = 30
+LEFT_FOOT_INDEX = 31
+RIGHT_FOOT_INDEX = 32
+N_LANDMARKS = 33
+
+
+def _make_standing_sequence(
+    n_frames: int,
+    *,
+    fps: float = 240.0,
+    image_size: tuple[int, int] = (432, 320),
+    tibia_px: float = 50.0,
+    ground_y_px: float = 300.0,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_]]:
+    """Construit une séquence synthétique avec deux pieds posés au sol et un tibia connu."""
+    width, height = image_size
+    timestamps = np.arange(n_frames, dtype=np.float64) / fps
+    positions = np.full((n_frames, N_LANDMARKS, 3), 0.5, dtype=np.float64)
+    interpolated = np.zeros((n_frames, N_LANDMARKS), dtype=bool)
+
+    y_ground = ground_y_px / height
+    y_knee = (ground_y_px - tibia_px) / height
+
+    positions[:, [LEFT_KNEE, RIGHT_KNEE], 1] = y_knee
+    positions[
+        :, [LEFT_ANKLE, RIGHT_ANKLE, LEFT_HEEL, RIGHT_HEEL, LEFT_FOOT_INDEX, RIGHT_FOOT_INDEX], 1
+    ] = y_ground
+    positions[:, [LEFT_KNEE, LEFT_ANKLE, LEFT_HEEL, LEFT_FOOT_INDEX], 0] = 0.45
+    positions[:, [RIGHT_KNEE, RIGHT_ANKLE, RIGHT_HEEL, RIGHT_FOOT_INDEX], 0] = 0.55
+    return positions, timestamps, interpolated
+
+
+def _add_lift_bump(
+    positions: NDArray[np.float64],
+    start: int,
+    end: int,
+    height_px: float,
+    *,
+    image_height: int = 320,
+    foot: str = "right",
+) -> None:
+    """Lève un pied (talon + pointe) selon une demi-sinusoïde entre `start` et `end` inclus."""
+    indices = np.arange(start, end + 1)
+    profile = np.sin(np.pi * (indices - start) / (end - start))
+    delta_y = (height_px / image_height) * profile
+    landmarks = [RIGHT_HEEL, RIGHT_FOOT_INDEX] if foot == "right" else [LEFT_HEEL, LEFT_FOOT_INDEX]
+    for lm in landmarks:
+        positions[indices, lm, 1] -= delta_y
+
+
+def test_detect_single_support_nominal_three_turns() -> None:
+    """3 bosses propres : 3 phases détectées, bornes à ± 1 image, label_consistent = True."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(600, image_size=image_size)
+    expected = [(60, 130), (240, 305), (420, 480)]
+    for start, end in expected:
+        _add_lift_bump(positions, start, end, height_px=25.0, image_height=image_size[1])
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+    phases = result.phases
+
+    assert result.unreadable_intervals == []
+    assert len(phases) == 3
+    for phase, (start, end) in zip(phases, expected, strict=True):
+        assert phase.liftoff_frame is not None and abs(phase.liftoff_frame - start) <= 1
+        assert phase.touchdown_frame is not None and abs(phase.touchdown_frame - end) <= 1
+        assert phase.liftoff_time_s == pytest.approx(timestamps[phase.liftoff_frame])
+        assert phase.touchdown_time_s == pytest.approx(timestamps[phase.touchdown_frame])
+        assert phase.duration_s == pytest.approx(
+            timestamps[phase.touchdown_frame] - timestamps[phase.liftoff_frame]
+        )
+        assert phase.lifted_label == "right"
+        assert phase.label_consistent is True
+        assert phase.has_interpolated_boundary is False
+
+
+def test_detect_single_support_hysteresis_bridges_mid_air_dip() -> None:
+    """Un creux bref sous le seuil haut mais au-dessus du seuil bas reste une seule phase."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, image_size=image_size, tibia_px=50.0
+    )
+    _add_lift_bump(positions, 60, 140, height_px=25.0, image_height=image_size[1])
+    # Creux à 10 px (= 0,20 tibia : sous 0,30 mais au-dessus de 0,15) au milieu de la bosse
+    y_dip = (300.0 - 10.0) / image_size[1]
+    positions[95:105, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] = y_dip
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 1
+    assert phases[0].liftoff_frame is not None and abs(phases[0].liftoff_frame - 60) <= 1
+    assert phases[0].touchdown_frame is not None and abs(phases[0].touchdown_frame - 140) <= 1
+
+
+def test_detect_single_support_rejects_short_spike() -> None:
+    """Un pic au-dessus du seuil haut durant moins de min_duration_s (40 ms) est ignoré."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(200, image_size=image_size)
+    # 10 images à 240 i/s ≈ 41,7 ms < 100 ms
+    _add_lift_bump(positions, 80, 90, height_px=25.0, image_height=image_size[1])
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert phases == []
+
+
+def test_detect_single_support_rejects_short_spike_at_video_edge() -> None:
+    """Un pic bref (~30 ms) au-dessus de 0,30 tibia collé à l'image 0 reste rejeté."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        200, fps=240.0, image_size=image_size
+    )
+    # Pic de 25 px (0,50 tibia) à l'image 0 qui retombe au sol en 7 images (~29 ms < 100 ms)
+    ramp_px = np.linspace(25.0, 0.0, 8)
+    positions[0:8, RIGHT_HEEL, 1] -= ramp_px / image_size[1]
+    positions[0:8, RIGHT_FOOT_INDEX, 1] -= ramp_px / image_size[1]
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert result.phases == []
+
+
+def test_detect_single_support_ignores_heel_pivot_bump() -> None:
+    """Si seule la pointe gauche monte pendant que son talon reste au sol, aucune phase détectée."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(200, image_size=image_size)
+    indices = np.arange(50, 110)
+    profile = np.sin(np.pi * (indices - 50) / 60)
+    # Pointe gauche monte de 25 px, mais talon gauche reste au sol
+    positions[indices, LEFT_FOOT_INDEX, 1] -= (25.0 / image_size[1]) * profile
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert phases == []
+
+
+def test_detect_single_support_flank_descent_resists_noise() -> None:
+    """Avec un bruit de ± 1 px (graine fixe), la datation reste à ± 2 images des vrais bords."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        250, image_size=image_size, tibia_px=50.0
+    )
+    _add_lift_bump(positions, 60, 130, height_px=25.0, image_height=image_size[1])
+
+    rng = np.random.default_rng(0)
+    noise_px = rng.uniform(-1.0, 1.0, size=(250, 4))
+    positions[:, [LEFT_HEEL, RIGHT_HEEL, LEFT_FOOT_INDEX, RIGHT_FOOT_INDEX], 1] += (
+        noise_px / image_size[1]
+    )
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 1
+    assert phases[0].liftoff_frame is not None and abs(phases[0].liftoff_frame - 60) <= 2
+    assert phases[0].touchdown_frame is not None and abs(phases[0].touchdown_frame - 130) <= 2
+
+
+def test_detect_single_support_is_scale_invariant() -> None:
+    """Un athlète petit (tibia 15 px, bosse 7,5 px) donne la même détection qu'à grande échelle."""
+    small_size = (432, 320)
+    pos_small, ts, interp = _make_standing_sequence(250, image_size=small_size, tibia_px=15.0)
+    _add_lift_bump(pos_small, 60, 130, height_px=7.5, image_height=small_size[1])
+
+    large_size = (864, 640)
+    pos_large, _, _ = _make_standing_sequence(
+        250, image_size=large_size, tibia_px=100.0, ground_y_px=600.0
+    )
+    _add_lift_bump(pos_large, 60, 130, height_px=50.0, image_height=large_size[1])
+
+    phases_small = detect_single_support_phases(pos_small, ts, interp, small_size).phases
+    phases_large = detect_single_support_phases(pos_large, ts, interp, large_size).phases
+
+    assert len(phases_small) == 1
+    assert len(phases_large) == 1
+    assert phases_small[0].liftoff_frame == phases_large[0].liftoff_frame
+    assert phases_small[0].touchdown_frame == phases_large[0].touchdown_frame
+
+
+def test_detect_single_support_flags_mirror_label_flip() -> None:
+    """Sur 3 tours avec inversion au tour 2 (R, L, R),
+    les 3 sont détectés et seul le 2e est incohérent."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(600, image_size=image_size)
+    _add_lift_bump(positions, 60, 130, height_px=25.0, image_height=image_size[1], foot="right")
+    _add_lift_bump(positions, 240, 305, height_px=25.0, image_height=image_size[1], foot="left")
+    _add_lift_bump(positions, 420, 480, height_px=25.0, image_height=image_size[1], foot="right")
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 3
+    assert [p.lifted_label for p in phases] == ["right", "left", "right"]
+    assert [p.label_consistent for p in phases] == [True, False, True]
+
+
+def test_detect_single_support_marks_tie_as_inconsistent() -> None:
+    """Avec 2 phases en égalité (R puis L), aucune majorité :
+    les deux ont label_consistent = False."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(400, image_size=image_size)
+    _add_lift_bump(positions, 60, 130, height_px=25.0, image_height=image_size[1], foot="right")
+    _add_lift_bump(positions, 240, 310, height_px=25.0, image_height=image_size[1], foot="left")
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 2
+    assert [p.label_consistent for p in phases] == [False, False]
+
+
+def test_detect_single_support_propagates_interpolated_flag() -> None:
+    """R1 : une borne tombant sur une image interpolée met has_interpolated_boundary à True."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(400, image_size=image_size)
+    _add_lift_bump(positions, 60, 130, height_px=25.0, image_height=image_size[1])
+    _add_lift_bump(positions, 220, 290, height_px=25.0, image_height=image_size[1])
+    # Marque la zone du lever de la 1re phase comme interpolée
+    interpolated[58:64, RIGHT_FOOT_INDEX] = True
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 2
+    assert phases[0].has_interpolated_boundary is True
+    assert phases[1].has_interpolated_boundary is False
+
+
+def test_detect_single_support_splits_phase_broken_by_nan_gap() -> None:
+    """Un trou NaN (> 100 ms) au milieu d'une bosse conserve chaque moitié avec sa borne
+    intacte, met la borne coupée à None, et trace l'intervalle illisible (CA5)."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(300, image_size=image_size)
+    _add_lift_bump(positions, 60, 160, height_px=25.0, image_height=image_size[1])
+    positions[95:125, [RIGHT_HEEL, RIGHT_FOOT_INDEX], :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 2
+    first, second = result.phases
+    assert first.liftoff_frame is not None and abs(first.liftoff_frame - 60) <= 2
+    assert first.touchdown_frame is None
+    assert first.duration_s is None
+    assert second.liftoff_frame is None
+    assert second.touchdown_frame is not None and abs(second.touchdown_frame - 160) <= 2
+    assert second.duration_s is None
+
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 94
+    assert result.unreadable_intervals[0].end_frame == 125
+
+
+def test_detect_single_support_handles_edge_phases_with_none_bounds() -> None:
+    """Une bosse déjà en l'air au début ou encore en l'air à la fin met la borne
+    manquante à None."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(300, image_size=image_size)
+    # Commence en l'air (pose vers 60) et finit en l'air (lever vers 240)
+    positions[0:60, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] -= 25.0 / image_size[1]
+    positions[240:300, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] -= 25.0 / image_size[1]
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 2
+    assert phases[0].liftoff_frame is None
+    assert phases[0].touchdown_frame is not None
+    assert phases[0].duration_s is None
+
+    assert phases[1].liftoff_frame is not None
+    assert phases[1].touchdown_frame is None
+    assert phases[1].duration_s is None
+
+
+def test_detect_single_support_returns_empty_when_no_lift() -> None:
+    """Sans aucun lever, la fonction renvoie une liste vide sans erreur."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(150, image_size=image_size)
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert result.phases == []
+    assert result.unreadable_intervals == []
+
+
+@pytest.mark.parametrize(
+    ("image_size", "expected_match"),
+    [
+        ((0, 320), "image_size"),
+        ((432, -10), "image_size"),
+    ],
+)
+def test_detect_single_support_rejects_invalid_image_size(
+    image_size: tuple[int, int],
+    expected_match: str,
+) -> None:
+    """Un image_size non positif lève ValueError."""
+    positions, timestamps, interpolated = _make_standing_sequence(20)
+    with pytest.raises(ValueError, match=expected_match):
+        detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+
+def test_detect_single_support_rejects_inconsistent_shapes() -> None:
+    """Des formes incohérentes entre positions, timestamps et interpolated lèvent ValueError."""
+    positions, timestamps, interpolated = _make_standing_sequence(20)
+
+    with pytest.raises(ValueError, match="longueur"):
+        detect_single_support_phases(positions, timestamps[:-1], interpolated, (432, 320))
+
+    with pytest.raises(ValueError, match="interpolated"):
+        detect_single_support_phases(positions, timestamps, interpolated[:-1], (432, 320))
+
+    with pytest.raises(ValueError, match="33"):
+        detect_single_support_phases(
+            positions[:, :10, :], timestamps, interpolated[:, :10], (432, 320)
+        )
+
+
+def test_detect_single_support_does_not_merge_preceding_pivot_bump() -> None:
+    """Une bosse de pivot (0,13 tibia) collée avant le lever ne doit pas décaler la datation."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        250, image_size=image_size, tibia_px=tibia_px
+    )
+
+    # Bosse de pivot de 0,13 tibia (6,5 px) sur 44..68, collée au lever (60..130) :
+    # le col à la jonction reste à 3,96 px (> plancher 3,0 px).
+    pivot_idx = np.arange(44, 69)
+    pivot_profile = (0.13 * tibia_px / image_size[1]) * np.sin(np.pi * (pivot_idx - 44) / 24)
+    lift_idx = np.arange(60, 131)
+    lift_profile = (25.0 / image_size[1]) * np.sin(np.pi * (lift_idx - 60) / 70)
+
+    y_ground = 300.0 / image_size[1]
+    y_right = np.full(250, y_ground, dtype=np.float64)
+    y_right[pivot_idx] = np.minimum(y_right[pivot_idx], y_ground - pivot_profile)
+    y_right[lift_idx] = np.minimum(y_right[lift_idx], y_ground - lift_profile)
+    positions[:, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] = y_right[:, None]
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 1
+    assert phases[0].liftoff_frame is not None and abs(phases[0].liftoff_frame - 63) <= 2
+    assert phases[0].touchdown_frame is not None and abs(phases[0].touchdown_frame - 130) <= 2
+
+
+def test_detect_single_support_merges_mid_air_dip_below_low_threshold() -> None:
+    """Un creux en vol à 0,12 tibia (< seuil bas) ne doit pas créer de fausse pose."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        250, image_size=image_size, tibia_px=tibia_px
+    )
+    _add_lift_bump(positions, 60, 160, height_px=25.0, image_height=image_size[1])
+    # Creux à 0,12 tibia (= 6,0 px < seuil bas 7,5 px, mais pied toujours en l'air)
+    y_dip = (300.0 - 0.12 * tibia_px) / image_size[1]
+    positions[95:106, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] = y_dip
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 1
+    assert phases[0].liftoff_frame is not None and abs(phases[0].liftoff_frame - 60) <= 2
+    assert phases[0].touchdown_frame is not None and abs(phases[0].touchdown_frame - 160) <= 2
+
+
+def test_detect_single_support_lookahead_bridges_flank_pause() -> None:
+    """La fenêtre de patience traverse une pause courte (~12 ms) sur le flanc montant."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        250, image_size=image_size, tibia_px=tibia_px
+    )
+    # Montée initiale (60..66) jusqu'à 0,13 tibia, pause plate (66..68 = ~8-12 ms),
+    # puis reprise franche jusqu'à 0,50 tibia (69..95).
+    y_ground = 300.0 / image_size[1]
+    h_px = np.zeros(250, dtype=np.float64)
+    h_px[60:67] = np.linspace(0.0, 6.5, 7)
+    h_px[67:69] = 6.5
+    h_px[69:96] = np.linspace(7.5, 25.0, 27)
+    h_px[96:141] = np.linspace(25.0, 0.0, 45)
+    positions[:, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] = (y_ground - h_px / image_size[1])[:, None]
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 1
+    # Sans patience (flank_lookahead_s=0), la datation s'arrête sur la pause vers 69-70.
+    assert phases[0].liftoff_frame is not None and abs(phases[0].liftoff_frame - 60) <= 2
+
+
+def test_detect_single_support_ignores_heel_lift_while_toe_stays_down() -> None:
+    """H7 : un talon droit qui décolle avant la pointe ne déclenche pas de lever."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(250, image_size=image_size)
+    # Le talon droit monte seul de 25 px pendant 30 images (30..60), puis tout le pied se lève.
+    pre_idx = np.arange(30, 61)
+    positions[pre_idx, RIGHT_HEEL, 1] -= (25.0 / image_size[1]) * np.linspace(0.0, 1.0, 31)
+    _add_lift_bump(positions, 60, 130, height_px=25.0, image_height=image_size[1])
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 1
+    # Si on utilisait le talon seul, le lever serait daté vers 30 au lieu de 60.
+    assert phases[0].liftoff_frame is not None and abs(phases[0].liftoff_frame - 60) <= 2
+
+
+def test_detect_single_support_propagates_interpolated_flag_on_touchdown() -> None:
+    """R1 : une pose tombant sur une image interpolée met has_interpolated_boundary à True."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(300, image_size=image_size)
+    _add_lift_bump(positions, 60, 130, height_px=25.0, image_height=image_size[1])
+    # Seule la zone de la pose est interpolée (pas le lever).
+    interpolated[127:133, RIGHT_FOOT_INDEX] = True
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 1
+    assert phases[0].has_interpolated_boundary is True
+
+
+def test_detect_single_support_is_consistent_across_framerates() -> None:
+    """R8 : même mouvement en secondes à 120 i/s et 240 i/s -> mêmes instants (en s)."""
+    image_size = (432, 320)
+    # Mouvement sur 1,5 s : bosse de 0,25 s à 0,55 s (durée 0,30 s) + pic bref de 0,05 s.
+    pos_240, ts_240, interp_240 = _make_standing_sequence(360, fps=240.0, image_size=image_size)
+    _add_lift_bump(pos_240, 60, 132, height_px=25.0, image_height=image_size[1])
+    _add_lift_bump(pos_240, 240, 252, height_px=25.0, image_height=image_size[1])
+
+    pos_120, ts_120, interp_120 = _make_standing_sequence(180, fps=120.0, image_size=image_size)
+    _add_lift_bump(pos_120, 30, 66, height_px=25.0, image_height=image_size[1])
+    _add_lift_bump(pos_120, 120, 126, height_px=25.0, image_height=image_size[1])
+
+    phases_240 = detect_single_support_phases(pos_240, ts_240, interp_240, image_size).phases
+    phases_120 = detect_single_support_phases(pos_120, ts_120, interp_120, image_size).phases
+
+    assert len(phases_240) == 1
+    assert len(phases_120) == 1
+    assert phases_120[0].liftoff_time_s == pytest.approx(phases_240[0].liftoff_time_s, abs=0.015)
+    assert phases_120[0].touchdown_time_s == pytest.approx(
+        phases_240[0].touchdown_time_s, abs=0.015
+    )
+
+
+def test_detect_single_support_does_not_merge_post_touchdown_perspective_bump() -> None:
+    """Un écart de perspective (pied posé plus bas) après la pose ne doit pas la décaler."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        250, image_size=image_size, tibia_px=tibia_px
+    )
+    # Appui simple nominal : pied droit plus haut (y plus petit) de 60 à 130.
+    _add_lift_bump(positions, 60, 130, height_px=25.0, image_height=image_size[1], foot="right")
+
+    # Juste après la pose (132..152), le pied droit apparaît plus bas (perspective : +0,18 tibia).
+    persp_idx = np.arange(132, 153)
+    persp_profile = (0.18 * tibia_px / image_size[1]) * np.sin(np.pi * (persp_idx - 132) / 20)
+    positions[persp_idx, RIGHT_HEEL, 1] += persp_profile
+    positions[persp_idx, RIGHT_FOOT_INDEX, 1] += persp_profile
+
+    phases = detect_single_support_phases(positions, timestamps, interpolated, image_size).phases
+
+    assert len(phases) == 1
+    assert phases[0].liftoff_frame is not None and abs(phases[0].liftoff_frame - 60) <= 2
+    assert phases[0].touchdown_frame is not None and abs(phases[0].touchdown_frame - 130) <= 2
+
+
+def test_detect_single_support_ca5_traces_full_occlusion_without_inventing_phase() -> None:
+    """CA5 : 40 images masquées à 120 i/s couvrant un appui simple ne créent pas de phase
+    mais tracent l'intervalle illisible (41/120 s ≈ 342 ms)."""
+    image_size = (432, 320)
+    fps = 120.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        240, fps=fps, image_size=image_size
+    )
+    _add_lift_bump(positions, 60, 90, height_px=25.0, image_height=image_size[1])
+    positions[55:95, [LEFT_HEEL, RIGHT_HEEL, LEFT_FOOT_INDEX, RIGHT_FOOT_INDEX], :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert result.phases == []
+    assert len(result.unreadable_intervals) == 1
+    interval = result.unreadable_intervals[0]
+    assert interval.start_frame == 54
+    assert interval.end_frame == 95
+    assert interval.start_time_s == pytest.approx(timestamps[54])
+    assert interval.end_time_s == pytest.approx(timestamps[95])
+    assert interval.duration_s == pytest.approx(41.0 / fps)
+
+
+def test_detect_single_support_ca5_traces_single_foot_occlusion() -> None:
+    """CA5 : masquer uniquement le pied droit (talon + pointe) rend aussi l'intervalle illisible."""
+    image_size = (432, 320)
+    fps = 120.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        240, fps=fps, image_size=image_size
+    )
+    _add_lift_bump(positions, 60, 90, height_px=25.0, image_height=image_size[1])
+    positions[55:95, [RIGHT_HEEL, RIGHT_FOOT_INDEX], :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert result.phases == []
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 54
+    assert result.unreadable_intervals[0].end_frame == 95
+
+
+def test_detect_single_support_preserves_unreadable_intervals_when_no_phase_validated() -> None:
+    """Point 1 : une bosse sous le seuil haut + un trou ailleurs conserve l'intervalle illisible."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        240, fps=120.0, image_size=image_size
+    )
+    # Bosse au-dessus du seuil bas (0,15) mais sous le seuil haut (0,30) -> rejetée
+    _add_lift_bump(positions, 40, 80, height_px=10.0, image_height=image_size[1])
+    positions[140:160, [RIGHT_HEEL, RIGHT_FOOT_INDEX], :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert result.phases == []
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 139
+    assert result.unreadable_intervals[0].end_frame == 160
+
+
+def test_detect_single_support_marks_whole_video_unreadable_when_tibia_missing() -> None:
+    """Point 2 : si aucun tibia n'est mesurable, toute la vidéo est marquée illisible."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        100, fps=120.0, image_size=image_size
+    )
+    positions[:, [LEFT_KNEE, RIGHT_KNEE], :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert result.phases == []
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 0
+    assert result.unreadable_intervals[0].end_frame == 99
+
+
+def test_detect_single_support_keeps_short_truncated_fragment_carrying_touchdown() -> None:
+    """Point 3 : un fragment court (< min_duration_s) collé à un trou garde sa pose pour Δ_k."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        240, fps=240.0, image_size=image_size
+    )
+    _add_lift_bump(positions, 60, 140, height_px=25.0, image_height=image_size[1])
+    # Trou jusqu'à 119 : à 120, h ≈ 0,354 tibia (> 0,30), et il reste 20 images (~83 ms < 100 ms)
+    positions[90:120, [RIGHT_HEEL, RIGHT_FOOT_INDEX], :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    touchdowns = [p.touchdown_frame for p in result.phases if p.touchdown_frame is not None]
+    assert len(touchdowns) == 1
+    assert abs(touchdowns[0] - 140) <= 2
+
+
+def test_detect_single_support_split_mirrored_phase_does_not_flip_majority() -> None:
+    """Point 4 : un tour miroir coupé en deux ne doit pas créer d'égalité face à 2 tours entier."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(600, image_size=image_size)
+    _add_lift_bump(positions, 60, 130, height_px=25.0, image_height=image_size[1], foot="right")
+    _add_lift_bump(positions, 240, 340, height_px=25.0, image_height=image_size[1], foot="left")
+    positions[280:305, [LEFT_HEEL, LEFT_FOOT_INDEX], :] = np.nan
+    _add_lift_bump(positions, 440, 510, height_px=25.0, image_height=image_size[1], foot="right")
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    right_phases = [p for p in result.phases if p.lifted_label == "right"]
+    left_phases = [p for p in result.phases if p.lifted_label == "left"]
+    assert len(right_phases) == 2
+    assert all(p.label_consistent for p in right_phases)
+    assert all(not p.label_consistent for p in left_phases)

@@ -31,3 +31,15 @@ DEFAULT_SWAP_GROUPS: tuple[tuple[tuple[int, int], ...], ...] = (LEG_LANDMARK_PAI
 MAX_INTERP_GAP_S: float = 0.1  # plafond de durée d'un trou (t_apres - t_avant) en secondes
 INTERP_GAP_TOL_S: float = 1e-9  # tolérance flottante sur la frontière (ex. 12/120 s)
 INTERP_MIN_SEGMENT_POINTS: int = 4  # minimum pour une vraie spline cubique not-a-knot
+
+# Détection des phases d'appui simple (T07a)
+# Seuils normalisés en longueurs de tibia — réglés sur Hindelang (240 i/s),
+# à valider en T09 sur une seconde vidéo.
+SUPPORT_HIGH_THRESHOLD_TIBIA: float = 0.30
+SUPPORT_LOW_THRESHOLD_TIBIA: float = 0.15
+SUPPORT_MIN_DURATION_S: float = 0.10
+SUPPORT_FLANK_SLOPE_THRESHOLD_TIBIA_PER_S: float = 2.5
+SUPPORT_FLANK_LOOKAHEAD_S: float = 0.02  # fenêtre de patience (s) pour traverser une pause
+SUPPORT_SAVGOL_WINDOW_S: float = 0.03  # ~7 images à 240 i/s (ordre 3)
+SUPPORT_GROUND_THRESHOLD_TIBIA: float = 0.08  # hauteur max pour valider un retour au sol
+SUPPORT_MIN_DOUBLE_SUPPORT_S: float = 0.08  # durée min d'un double appui entre deux bosses
