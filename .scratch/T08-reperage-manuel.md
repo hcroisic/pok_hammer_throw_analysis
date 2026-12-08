@@ -36,3 +36,9 @@
   Tout raccourcit d'un tour à l'autre, comme le décrit la littérature (H8 ; appui simple 310 →
   230 ms chez les lanceuses de Frontiers 2024). 2e passage à faire pour la précision de
   l'annotateur.
+- Résultat, 2e passage (2026-12-06, à l'aveugle, même session de travail) : levers 1479, 1664,
+  1811 ; poses 1555, 1734, 1878. Écart passage 2 − passage 1 : **poses −1, −1, +1 image**
+  (± 4 ms) ; **levers −3, −5, −5 images** (12 à 21 ms), toujours dans le même sens. Le lever est
+  intrinsèquement ambigu (la pointe se décharge progressivement) et la définition « dernière image
+  où la pointe touche » glisse d'un passage à l'autre ; la pose (premier contact) est nette.
+  Le KPI principal Δ_k n'utilise que les poses ; les levers ne servent qu'aux durées d'appui (6.2).

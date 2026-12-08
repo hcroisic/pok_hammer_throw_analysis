@@ -1,0 +1,11 @@
+{
+  "video": "hindelang-240fps",
+  "source": "2e passage à l aveugle, même protocole",
+  "capture_fps": 240.0,
+  "right_foot": [
+    {"touchdown": null, "takeoff": 1479},
+    {"touchdown": 1555, "takeoff": 1664},
+    {"touchdown": 1734, "takeoff": 1811},
+    {"touchdown": 1878, "takeoff": null}
+  ]
+}
