@@ -33,8 +33,9 @@ _MIN_LANDMARKS = 33
 class UnreadableInterval:
     """Plage où le signal d'appui est non calculable (convention T06 : dernière/première fiable).
 
-    Si le trou touche le début ou la fin de la vidéo, la borne correspondante vaut `0` ou
-    `n_frames - 1` (elle-même NaN).
+    Si la zone illisible touche le début ou la fin de la vidéo, la borne correspondante vaut `0`
+    ou `n_frames - 1` : cette image est alors elle-même illisible (`h` ou sa pente lissée y vaut
+    NaN, ou aucun tibia n'est mesurable sur la vidéo).
     """
 
     start_frame: int
@@ -93,7 +94,12 @@ def _compute_smoothed_slope(
     timestamps: NDArray[np.float64],
     window_s: float,
 ) -> NDArray[np.float64]:
-    """Calcule dh/dt (tibia/s) par filtre de Savitzky-Golay d'ordre 3 par segment fini."""
+    """Calcule dh/dt (tibia/s) par filtre de Savitzky-Golay d'ordre 3 par segment fini.
+
+    Tout segment fini plus court que la fenêtre Savitzky-Golay conserve une pente NaN (pas de
+    repli sur des différences finies brutes). Ces images sont alors traitées comme illisibles :
+    exclues de la détection (`above_low`) et regroupées dans `unreadable_intervals`.
+    """
     n_frames = h.shape[0]
     slope = np.full(n_frames, np.nan, dtype=np.float64)
     if n_frames < 2:
@@ -116,8 +122,6 @@ def _compute_smoothed_slope(
             slope[start:end] = savgol_filter(
                 h[start:end], window_length=window_len, polyorder=3, deriv=1, delta=dt
             )
-        elif seg_len >= 2:
-            slope[start:end] = np.gradient(h[start:end], timestamps[start:end])
 
     return slope
 
@@ -328,7 +332,7 @@ def detect_single_support_phases(
         ~np.isfinite(h) | ~np.isfinite(slope), timestamps
     )
 
-    above_low = np.isfinite(h) & (h >= low_threshold_tibia)
+    above_low = np.isfinite(h) & np.isfinite(slope) & (h >= low_threshold_tibia)
     if not np.any(above_low):
         return SupportDetectionResult(phases=[], unreadable_intervals=unreadable_intervals)
 

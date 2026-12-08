@@ -120,3 +120,16 @@
     200 ms) ; tibia introuvable → `[]`.
   - T07a et l'évolution CA5 (`SupportDetectionResult`, zones illisibles, phases tronquées)
     committés ensemble, le refactor n'ayant pas été isolé à temps.
+  - Îlots courts (2026-12-08) : un segment fini de h plus court que la fenêtre Savitzky-Golay
+    (< 7 images à 240 i/s) recevait une pente brute `np.gradient` ; elle coupait un trou NaN en
+    deux zones illisibles et pouvait créer une phase fantôme `(None, None)`. Correctif : pente NaN
+    sous la fenêtre, et `above_low` exige une pente finie. Test rouge puis vert
+    (`short_island_stays_unreadable_without_phase`), vérifié par mutation pour les deux lignes.
+    Le bruit d'un îlot n'y joue aucun rôle : c'est le saut au-dessus du seuil haut qui crée la
+    phase, et la pente finie qui coupe la zone illisible.
+  - Contrôle Hindelang (2026-12-08, HEAD contre correctif) : prédiction 0 îlot court donc 0 image
+    de variation ; mesuré : h fini sur les 2126 images (aucun îlot, aucune zone illisible),
+    6 instants identiques (levers 1479, 1669, 1815 ; poses 1554, 1736, 1880), 3 phases
+    cohérentes. Le correctif n'est donc exercé que par le test synthétique, pas sur Hindelang.
+  - Effet de bord repéré en amont : un îlot fiable au milieu d'un trou long contourne R2 dans
+    T06 → fiche `T06b-ilots-contournent-r2.md`.

@@ -578,3 +578,70 @@ def test_detect_single_support_split_mirrored_phase_does_not_flip_majority() -> 
     assert len(right_phases) == 2
     assert all(p.label_consistent for p in right_phases)
     assert all(not p.label_consistent for p in left_phases)
+
+
+def test_detect_single_support_short_island_stays_unreadable_without_phase() -> None:
+    """Un îlot de 3 images, plus court que la fenêtre Savitzky-Golay et entouré de NaN, garde
+    une pente NaN : il ne crée aucune phase et reste dans un seul intervalle illisible."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        200, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    # Deux trous NaN encadrant un îlot de 3 images (100, 101, 102)
+    positions[90:100, [RIGHT_HEEL, RIGHT_FOOT_INDEX], :] = np.nan
+    positions[103:113, [RIGHT_HEEL, RIGHT_FOOT_INDEX], :] = np.nan
+
+    # Décrochage à 17,5 px (0,35 tibia > seuil haut 0,30) dans l'îlot :
+    # ne doit ni couper la zone illisible, ni créer de phase sans bornes.
+    y_ground = 300.0 / image_size[1]
+    island_heights_px = np.array([0.0, 0.0, 17.5], dtype=np.float64)
+    positions[100:103, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] = (
+        y_ground - island_heights_px / image_size[1]
+    )[:, None]
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert result.phases == []
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 89
+    assert result.unreadable_intervals[0].end_frame == 113
+
+
+def test_detect_single_support_short_island_at_video_edges_clamps_bounds() -> None:
+    """Un îlot court (< fenêtre) collé au début ou à la fin produit des bornes 0 et n - 1."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        200, fps=240.0, image_size=image_size
+    )
+    # Îlot de 3 images au début (0..2) puis un trou (3..14) ;
+    # en miroir en fin : trou (185..196) puis îlot (197..199)
+    positions[3:15, [RIGHT_HEEL, RIGHT_FOOT_INDEX], :] = np.nan
+    positions[185:197, [RIGHT_HEEL, RIGHT_FOOT_INDEX], :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert result.phases == []
+    assert len(result.unreadable_intervals) == 2
+    assert result.unreadable_intervals[0].start_frame == 0
+    assert result.unreadable_intervals[0].end_frame == 15
+    assert result.unreadable_intervals[1].start_frame == 184
+    assert result.unreadable_intervals[1].end_frame == 199
+
+
+def test_detect_single_support_single_frame_island_above_high_produces_no_phase() -> None:
+    """Un îlot d'une seule image au-dessus du seuil haut ne crée pas de phase (None, None)."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        200, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    positions[90:100, [RIGHT_HEEL, RIGHT_FOOT_INDEX], :] = np.nan
+    positions[101:111, [RIGHT_HEEL, RIGHT_FOOT_INDEX], :] = np.nan
+    positions[100, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] -= 17.5 / image_size[1]
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert result.phases == []
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 89
+    assert result.unreadable_intervals[0].end_frame == 111
