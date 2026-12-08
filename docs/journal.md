@@ -10,6 +10,22 @@ rétrospective (tâche 16) et l'exposé.
 - Temps : … h (à reporter dans « Réel (h) » de la fiche)
 
 
+## 2026-12-08 — Sprint 1, T07a (îlots courts) et T06b
+- Fait : T07a, un segment fini de h plus court que la fenêtre Savitzky-Golay garde une pente NaN
+  (Hindelang inchangé). T06b, un îlot fiable intérieur de moins de 30 ms ne coupe plus un trou
+  long (1 seule image suffisait à contourner R2). CI réparée (libEGL/GLES pour mediapipe).
+- Poignets sur `reference-01`, chaîne complète T04 → T06b (pose MediaPipe relancée) : au moins un
+  poignet **79,1 %** depuis le 1er lever (img 1086 ; 455/575, il manque 5 images pour 80 %) et
+  **82,6 %** depuis le point bas d'entrée (img 971) ; deux poignets 33,4 % / 33,8 %. La mesure du
+  8/12 (visibilité seule, 79,7 %) est reproduite ; la chaîne complète coûte −0,6 point, dont
+  2 images pour T06b (trous de poignets surtout longs ici). Sur Hindelang, T06b coûte 3 points
+  (84,8 → 81,8 %).
+- ⚠️ Go conditionnel : toujours suspendu à la frontière moulinet / 1er tour (H6) ; P_m depuis un
+  seul poignet sur environ deux tiers des images des tours → cas nominal à concevoir en T07b.
+- Prochaine étape : T07b (points bas des mains, P_m).
+- Temps : … h (à reporter dans « Réel (h) » de la fiche)
+
+
 ## 2026-12-08 — Sprint 1, tâche 2 : vidéos de Luminy et vidéo de référence
 - Fait : deux lancers filmés le 7 décembre 2026 à Luminy (Pixel 10a). Ralenti **1/8x = 240 i/s**
   (métadonnée `com.android.capture.fps` = 240 ; export Google Photos à ~30 i/s, ralenti uniforme

@@ -32,6 +32,11 @@ MAX_INTERP_GAP_S: float = 0.1  # plafond de durée d'un trou (t_apres - t_avant)
 INTERP_GAP_TOL_S: float = 1e-9  # tolérance flottante sur la frontière (ex. 12/120 s)
 INTERP_MIN_SEGMENT_POINTS: int = 4  # minimum pour une vraie spline cubique not-a-knot
 
+# Durée minimale (t[end] - t[start]) d'un îlot fiable strictement intérieur entre deux trous NaN :
+# sous 30 ms (~1/10 de tour), une réapparition est trop brève pour garantir un raccrochage fiable
+# et servir d'ancre à la spline cubique sans contourner la limite R2 de 100 ms.
+INTERP_MIN_ISLAND_S: float = 0.03
+
 # Détection des phases d'appui simple (T07a)
 # Seuils normalisés en longueurs de tibia — réglés sur Hindelang (240 i/s),
 # à valider en T09 sur une seconde vidéo.
