@@ -448,6 +448,13 @@ L'entraîneuse a répondu à cinq questions sur six, et ses réponses ont réord
 | Filmer | 120 à 240 images/s ; trépied à hauteur de hanche, mise au point et exposition verrouillées ; hors de la cage, à 2 ou 3 m du filet ; de côté pour les appuis, de derrière pour les tours ; en journée. Le cercle de 2,135 m sert d'échelle. Pas de caméra à 120-240 images/s disponible pour l'instant | Exigences d'entrée (section 2), règles R8 et R9, calibration en option (C4), risques (section 11) |
 | Tester l'app à la fin, consentement des athlètes | Pas encore de réponse | À redemander avant le tournage |
 
+**Après le tournage du 7 décembre 2026 à Luminy** (réponses transmises par l'étudiant le 8 décembre 2026)
+
+| Question | Réponse | Ce que ça change dans la fiche |
+| --- | --- | --- |
+| Une caméra au ras du sol, à l'arrière du cercle, dans l'axe du lancer, suffit-elle pour juger les appuis du pied droit ? | Oui. Ce qui compte : voir les poignets et les pieds **à partir du premier tour** ; pendant les moulinets, peu importe | Le critère de tournage (pieds et au moins un poignet ≥ 80 % des images) se mesure à partir du premier tour, pas sur toute la vidéo ; la frontière moulinet / premier tour reste à fixer (question de H6, `docs/hypotheses-metier.md`). Vue de côté non obligatoire pour les appuis (déduit de sa réponse). **À reporter** : section 2 (caméra « à hauteur de hanche, de côté »), KPI « images fiables » de la section 9 (≥ 85 % « par lancer » : à partir du 1er tour ?) |
+| Ce placement (aucun filet visible entre la caméra et l'athlète) respecte-t-il la sécurité ? | Oui | Placement accepté pour les prochains tournages ; la visibilité à travers le filet reste non testée. **À reporter** : consigne de sécurité de la section 11 (« derrière le filet ») |
+
 **Hypothèses à faire valider** : les suppositions métier prises en cours de route (rôle des pieds, point bas, écart des pieds…) et les questions à poser sont tenues dans `docs/hypotheses-metier.md`.
 
 **À ton tuteur : le périmètre**
