@@ -10,6 +10,31 @@ rétrospective (tâche 16) et l'exposé.
 - Temps : … h (à reporter dans « Réel (h) » de la fiche)
 
 
+## 2026-12-08 — Sprint 1, tâche 2 : vidéos de Luminy et vidéo de référence
+- Fait : deux lancers filmés le 7 décembre 2026 à Luminy (Pixel 10a). Ralenti **1/8x = 240 i/s**
+  (métadonnée `com.android.capture.fps` = 240 ; export Google Photos à ~30 i/s, ralenti uniforme
+  sur tout le clip). V1 `…113512880~2` : 1 764 images, 7,35 s ; V2 `…113652293~2` : 1 661 images,
+  6,92 s. Trois tours complets chacune ; le lâcher n'est dans aucun clip (fin pendant la sortie).
+- Spike (Heavy) : 100 % de poses ; pieds 94,0-100 % (V1) et 94,2-100 % (V2) ; au moins un poignet
+  58,4 % (V1) et 65,1 % (V2) sur toute la vidéo, 81,8 % et 83,3 % sur les tours, **100 % à ± 0,1 s
+  des points bas** (points bas approchés : main la plus basse dans l'image) → condition du go
+  conditionnel tenue. Temps : médiane ~50 ms/image, p95 58,6 ms (V2) et 64,8 ms (V1, 2e passage),
+  soit ~100 s en moyenne pour 8 s à 240 i/s (1 920 images) ; cible < 2 min tenue, marge faible
+  (1er passage de V1 : 57,9 ms/image en moyenne → ~111 s, bruit machine).
+- Inversions : aucun échange brutal ; pied en vol toujours étiqueté D dans les tours ; V1 : jambes
+  inversées images 310-324 (moulinets, pieds immobiles), V2 : aucune vue.
+- Netteté : chaussure nette aux poses du pied droit (V2 img ~1156, ~1351, ~1544 ; V1 ~1246, ~1438).
+- Cadrage : caméra fixe (≤ 2 px), cercle entier, mais **caméra au ras du sol, inclinée vers le
+  haut, dans l'axe du lancer** (pas de côté, pas à hauteur de hanche). V1 : tête et mains hors
+  cadre en haut sur 474 images (moulinets). Aucun filet visible entre la caméra et l'athlète :
+  la visibilité à travers le filet reste non testée.
+- Décision : V2 retenue → `data/videos/reference-01.mp4` (corps entier, pas d'inversion, poignets
+  meilleurs). Réserve : poignets < 80 % sur toute la vidéo (perdus pendant les moulinets).
+- Prochaine étape : prochain tournage selon le protocole (trépied à hauteur de hanche, de côté
+  pour les appuis) ; demander à l'entraîneuse si la vue de l'arrière du cercle lui convient.
+- Temps : … h (à reporter dans « Réel (h) » de la fiche)
+
+
 ## 2026-12-06 — Sprint 1, T05 inversions gauche/droite
 - Fait : `fix_left_right_swaps` (coût direct vs croisé par groupe jambe, rapport 0,5 + gain
   > 5 cm par paire, référence corrigée datée ≤ 100 ms, avant `mark_missing`) ; 4 tests, 49 au total.
