@@ -30,8 +30,21 @@ rétrospective (tâche 16) et l'exposé.
   la visibilité à travers le filet reste non testée.
 - Décision : V2 retenue → `data/videos/reference-01.mp4` (corps entier, pas d'inversion, poignets
   meilleurs). Réserve : poignets < 80 % sur toute la vidéo (perdus pendant les moulinets).
-- Prochaine étape : prochain tournage selon le protocole (trépied à hauteur de hanche, de côté
-  pour les appuis) ; demander à l'entraîneuse si la vue de l'arrière du cercle lui convient.
+- Réponses de l'entraîneuse (transmises le 8 décembre) : la vue dans l'axe convient et le
+  placement est sûr ; seuls comptent pieds et poignets **à partir du premier tour** (moulinets
+  hors critère). Recalcul sur V2 à partir du 1er tour : pieds (6 points ensemble) 83,3 % depuis
+  l'img 1086 comme depuis l'img 971 ; au moins un poignet 79,7 % depuis le 1er lever du pied droit
+  (img 1086, il manque 2 images sur 575 pour 80 %) ou 83,0 % depuis le point bas d'entrée
+  (img 971) ; deux poignets ensemble 34,6 % / 34,8 %. V1 : au moins un poignet 78,1 / 81,2 %,
+  deux poignets 39,9 / 42,2 %. Le comblement des trous ≤ 100 ms (T06) n'y change rien : les trous
+  des poignets sont plus longs.
+- ⚠️ Approximation P_m depuis un seul poignet : le « ≥ 80 % » ne tient que grâce à elle ; les
+  deux poignets ensemble ne sont visibles qu'un tiers du temps dans les tours.
+- Décision : V2 reste la référence ; le verdict poignets dépend de la frontière moulinet /
+  premier tour (question de H6 ; le « lever » dépend aussi de H7).
+- Prochaine étape : faire fixer cette frontière par l'entraîneuse ; reporter ses réponses dans
+  `docs/hypotheses-metier.md` ; reporter dans le cadrage (sections 2, 9, 11) la vue dans l'axe et
+  le placement sans filet.
 - Temps : … h (à reporter dans « Réel (h) » de la fiche)
 
 
