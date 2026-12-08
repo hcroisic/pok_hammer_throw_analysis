@@ -133,3 +133,9 @@
     cohérentes. Le correctif n'est donc exercé que par le test synthétique, pas sur Hindelang.
   - Effet de bord repéré en amont : un îlot fiable au milieu d'un trou long contourne R2 dans
     T06 → fiche `T06b-ilots-contournent-r2.md`.
+  - Entrée de T07b, poignets sur `reference-01` (2026-12-08, chaîne complète T04 → T06b) : au
+    moins un poignet fiable **79,1 %** depuis le 1er lever (img 1086, 455/575) et **82,6 %**
+    depuis le point bas d'entrée (img 971) ; les deux ensemble **33,4 % / 33,8 %**. Sur
+    Hindelang (1479-1880) : 81,8 % et 21,1 %. → P_m depuis un seul poignet (R1, marqué
+    interpolé) est le **cas nominal** (~2/3 des images des tours), pas l'exception ; le verdict
+    des 80 % reste suspendu à la frontière moulinet / 1er tour (H6).
