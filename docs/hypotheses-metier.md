@@ -5,24 +5,48 @@ l'entraîneuse ou une source publiée. Ni l'étudiant ni l'agent ne sont experts
 non validée n'est jamais présentée comme un fait. Mise à jour à chaque ticket (skill
 `hypotheses-metier`). Les réponses de l'entraîneuse vont aussi dans `docs/cadrage.md`, section 12.
 
-Statuts : **à valider** · **validée** (source citée) · **invalidée** (ce qui a changé) ·
-**publiée** (source écrite, à faire confirmer pour notre athlète).
+Statuts : **à valider** · **validée** (entraîneuse) · **invalidée** (ce qui a changé) ·
+**publiée** (source écrite, à faire confirmer pour notre athlète) · **à mesurer** (sur nos vidéos,
+l'entraîneuse ne peut pas la chiffrer).
+
+Sources ajoutées le 2026-12-06 par une recherche bibliographique : les références sont notées
+telles qu'elles ont été citées ; **lien exact à ajouter** pour celles qui n'en ont pas encore.
 
 | # | Hypothèse | Utilisée dans | Source | Statut | Question à poser à l'entraîneuse |
 | --- | --- | --- | --- | --- | --- |
-| H1 | Chez un droitier, le pied gauche pivote au sol pendant tout le tour ; le pied droit se lève (appui simple) et se repose (double appui) à chaque tour | T05 (identifier le pied droit malgré le miroir face/dos), T07 (KPI principal) | Supposé (T05) | **à valider, critique** | « Pendant les tours, le pied gauche reste-t-il toujours en contact avec le sol (talon puis plante), et seul le droit décolle ? Y a-t-il des athlètes ou des phases (entrée, dernier tour) où ce n'est pas vrai ? » |
-| H2 | Lanceur droitier, rotation vers la gauche (antihoraire vu de dessus) ; le sens est un paramètre | Cadrage section 1 ; pistes de T05 | Cadrage (hypothèse de travail) | à valider | « Vos athlètes sont-ils tous droitiers ? Un gaucher tourne-t-il simplement dans l'autre sens, avec les rôles des pieds inversés ? » |
-| H3 | Aucune articulation ne dépasse 20 m/s par rapport au bassin | T04 (`MAX_LANDMARK_SPEED_MPS`) | Cadrage section 5 (ordre de grandeur) | publiée en partie : boule ≈ 27,9 m/s au lâcher chez les hommes (Brian Mac) ; vitesse des mains non sourcée | « Avez-vous un ordre de grandeur de la vitesse des mains en fin de dernier tour ? » (sinon : à mesurer en T09) |
-| H4 | Pendant un tour, les pieds sont écartés d'environ 50 cm, et se rapprochent à moins de 10 cm au croisement | T05 (dimensionnement de `SWAP_MIN_GAIN_M` et des tests) | Supposé | à valider | « Quel écart typique entre les pieds en double appui ? Les pieds se croisent-ils ou se frôlent-ils pendant l'appui simple ? » |
-| H5 | Mains, câble et boule restent alignés : le point bas des mains est le point bas du marteau | Cadrage 6.6, T07 (découpage en tours, avance du pied droit) | Cadrage | à valider | « Le point bas des mains coïncide-t-il avec le point bas de la boule, ou y a-t-il un décalage (la boule en retard sur les mains) ? De combien de ms ? » |
-| H6 | Un cycle est un moulinet si la ligne des hanches tourne de moins de 180°, un tour sinon | Cadrage 6.6, T07 | Cadrage | à valider + **risque technique** : la rotation des hanches subit le miroir face/dos de MediaPipe (T05) | « Comment distinguez-vous à l'œil le dernier moulinet du premier tour ? Sur quel repère (pieds, hanches) ? » |
-| H7 | Pied droit « posé » = premier contact avec le sol après l'appui simple ; « levé » = dernier contact | T07 (instants t_PD, appuis) | Cadrage 6.1-6.2 | à valider | « Pour vous, le pied droit est posé au premier contact (pointe ? plante ?) ou quand il porte le poids ? » |
-| H8 | Le 4e tour dure environ 0,49 à 0,65 s chez des lanceuses à ~62 m | T07, T09 (vraisemblance des durées) | Frontiers 2024 | publiée | « Ces durées correspondent-elles au niveau de vos athlètes ? » |
+| H1 | Chez un droitier, le pied gauche reste au sol pendant tous les tours (transferts talon → pointe) ; le pied droit se lève (appui simple) et se repose (double appui) à chaque tour. Exception connue : le pas de rattrapage après le lâcher | T05 (identifier le pied droit malgré le miroir face/dos), T07 (KPI principal) | Castaldi et al. 2022 (revue, lien à ajouter) ; [Frontiers, 2024](https://www.frontiersin.org/journals/bioengineering-and-biotechnology/articles/10.3389/fbioe.2024.1449465/full) | **publiée, critique** | « Chez moi, le pied gauche décolle-t-il à un moment avant le lâcher ? » |
+| H2 | Droitier : rotation antihoraire vue de dessus ; gaucher : horaire, rôles des pieds inversés. Le sens est un paramètre | Cadrage section 1 ; pistes de T05 | Source publiée citée (lien à ajouter) | publiée | « Vos athlètes sont-ils tous droitiers ? » |
+| H3 | Aucune articulation ne dépasse 20 m/s par rapport au bassin | T04 (`MAX_LANDMARK_SPEED_MPS`) | Boule ≈ 27,9 m/s au lâcher chez les finalistes hommes ([Brian Mac](https://brianmac.co.uk/hammer/index.htm)). Estimation pour notre niveau (lancer ≈ 37 m) : boule ≈ 19 m/s, ≈ 10 rad/s, mains à 0,5-0,7 m de l'axe → 5-7 m/s | à mesurer (T09) | Aucune : à mesurer. Piste : seuil plus serré pour les mains (~12 m/s), à décider sur données |
+| H4 | Pendant un tour, les pieds sont écartés d'environ 50 cm, et se rapprochent à moins de 10 cm au croisement | T05 (dimensionnement de `SWAP_MIN_GAIN_M` et des tests) | Supposé | à mesurer | Aucune : l'entraîneuse raisonne en repères, pas en centimètres |
+| H5 | Le point bas des mains est le point bas du marteau (mains, câble et boule alignés) | Cadrage 6.6, T07 (découpage en tours, avance du pied droit) | Littérature : en double appui, axe des pieds devant les hanches, devant les épaules, devant le câble ([Frontiers](https://www.frontiersin.org/journals/bioengineering-and-biotechnology/articles/10.3389/fbioe.2024.1449465/full), étude Konstanz, lien à ajouter). **Attention** : ce retard est mesuré entre les épaules et le câble ; les mains sont au bout des bras, sur la ligne du câble. Il ne prouve donc pas un décalage mains → boule | à mesurer | « Le point bas de la boule arrive-t-il en même temps que celui des mains ? » (qualitatif). Le décalage en ms se mesure : boule repérée à la main sur ~10 points bas, comparée aux mains. Ordre de grandeur si décalage : 10° à 10 rad/s ≈ 17 ms |
+| H6 | Un cycle est un moulinet si la ligne des hanches tourne de moins de 180°, un tour sinon | Cadrage 6.6, T07 | Cadrage | à valider + **risque technique** : la rotation des hanches subit le miroir face/dos (T05). Piste (littérature : les deux pieds restent au sol pendant les moulinets, lien à ajouter) : un cycle est un tour s'il contient une phase où **un** pied quitte le sol, quel que soit son étiquette → insensible au miroir | « Comment distinguez-vous à l'œil le dernier moulinet du premier tour ? » |
+| H7 | Pied droit « posé » = premier contact avec le sol après l'appui simple ; « levé » = dernier contact. Le pied se pose d'abord sur l'avant (supposé) : suivre la pointe plutôt que le talon | T07 (instants t_PD, appuis) | Convention des études sur l'instant de pose du pied droit (Hay, 1978 ; Frontiers 2024) ; « pose sur l'avant » : supposé | publiée (convention) ; pose sur l'avant à vérifier sur vidéo | « Votre "posé", c'est le premier contact ? » |
+| H8 | Durée de tour de référence | T07, T09 (vraisemblance des durées) | 0,49-0,65 s au 4e tour chez des lanceuses à ~62 m ([Frontiers, 2024](https://www.frontiersin.org/journals/bioengineering-and-biotechnology/articles/10.3389/fbioe.2024.1449465/full)). Notre athlète : 3 tours, niveau plus bas, ≈ 0,65 s par tour estimé sur une vidéo à 6 i/s (imprécis). Critère robuste : l'appui simple raccourcit d'un tour à l'autre, les durées de tour baissent | publiée ; valeurs de notre athlète à mesurer | « Ces durées correspondent-elles au niveau de vos athlètes ? » |
+
+| H9 | En appui simple, le pied droit s'élève nettement (ordre de grandeur supposé : 10 cm ou plus) au-dessus du pied gauche, assez pour être distingué du bruit de MediaPipe et du déroulé talon → pointe du pied gauche | T07a (seuils de pose et de lever) | Supposé | à mesurer + **critique** (porte t_PD) | « En appui simple, le pied droit reste-t-il bas, en rasant le sol, ou se lève-t-il nettement ? Cela change-t-il d'un tour à l'autre ? » |
+
+| H10 | À l'entrée de chaque tour, en double appui, le lanceur pivote sur le **talon gauche**, pointe gauche levée, juste avant le lever du pied droit | T07a (fausse bosse de \|Δy\| entre pointes en double appui ; choix du point de contact de chaque pied) | Observé sur Hindelang (pointe 31 +10 px, talon 29 au sol, vers les images 1460, 1645, 1800) ; cohérent avec les transferts talon → pointe de H1 | à valider | « À l'entrée de chaque tour, le pied gauche pivote-t-il sur le talon, pointe levée, avant que le droit décolle ? Est-ce le cas chez tous vos athlètes ? » |
 
 ## Questions en attente pour le prochain échange
 
 Regroupées pour le tournage (tâche 2), avec les points ouverts de la section 12 du cadrage :
 
-1. H1 (critique pour le KPI principal), puis H5 et H7, qui fixent la définition même des instants mesurés.
-2. H2, H4, H6.
-3. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
+1. H1 : le pied gauche décolle-t-il avant le lâcher ? (critique pour le KPI principal)
+2. H7 : son « posé » = premier contact ? Et son « levé » : talon qui décolle, pointe qui ne porte
+   plus, ou dernière image de contact ? (2e passage T08 : levers à 3-5 images d'écart, poses à ± 1)
+3. H5 : point bas de la boule simultané à celui des mains ? (qualitatif ; le décalage se mesure)
+4. H6 : son repère à l'œil pour le premier tour.
+5. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
+
+## À mesurer sur nos vidéos (T07, T09)
+
+- H3 : vitesse maximale des mains et des pieds par rapport au bassin → seuil de `mark_missing`.
+- H9 : mesuré sur Hindelang (T07a, 2026-12-06) : |Δy| entre pointes, médiane 22 px en appui simple
+  (pics 44 / 36 / 34 px, décroissants) contre 2,7 px en double appui (max 10,5 px) : lever net
+  chez cet athlète d'élite ; statut inchangé tant que la coach et une 2e vidéo n'ont pas confirmé.
+- H4 : écart des pieds en double appui et au croisement → `SWAP_MIN_GAIN_M`.
+- H5 : décalage point bas mains / boule (boule repérée à la main, hors
+  `apps/api/tests/fixtures/reference/`).
+- H8 : durées de tour et d'appui de notre athlète, à 120-240 i/s.
+  Premier repère (Hindelang, 3 tours, repérage manuel T08) : appui simple 308 → 275 → 254 ms,
+  double appui 471 → 338 ms, tours 779 → 613 ms : décroissance conforme à H8.
