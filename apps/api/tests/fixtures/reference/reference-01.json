@@ -1,0 +1,23 @@
+{
+  "video": "reference-01",
+  "source": "Hugo Croisic, Luminy, 7 décembre 2026, 240 i/s (passage 1)",
+  "capture_fps": 240.0,
+  "right_foot": [
+    {
+      "touchdown": null,
+      "takeoff": 1074
+    },
+    {
+      "touchdown": 1158,
+      "takeoff": 1272
+    },
+    {
+      "touchdown": 1355,
+      "takeoff": 1463
+    },
+    {
+      "touchdown": 1546,
+      "takeoff": null
+    }
+  ]
+}

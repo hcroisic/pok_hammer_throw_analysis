@@ -139,3 +139,82 @@
     Hindelang (1479-1880) : 81,8 % et 21,1 %. → P_m depuis un seul poignet (R1, marqué
     interpolé) est le **cas nominal** (~2/3 des images des tours), pas l'exception ; le verdict
     des 80 % reste suspendu à la frontière moulinet / 1er tour (H6).
+  - **Alerte reference-01 (2026-12-08, chaîne T04 → T06b)** : T07a détecte 3 phases cohérentes
+    (levers 1083, 1286, 1476) mais **aucune pose datée** (`touchdown_frame = None` ×3). La pointe
+    droite (32) est NaN au cœur de chaque appui simple (1118-1151, 1322-1350, 1490-1535 : 140 à
+    190 ms, > 100 ms donc non comblés ; visibilité ≥ 0,5 sur 71 à 75 % des images de ces plages),
+    tandis que talon D et pied G restent fiables. La bosse s'arrête au trou, le flanc de pose
+    part d'un NaN → phase tronquée. t_PD, le KPI principal, n'est donc pas mesurable sur la vidéo
+    de référence en l'état. À traiter avant T07c (vue dans l'axe : pointe droite cachée par la
+    jambe ? repli sur le talon quand la pointe manque ? H7).
+  - Exploration T07b (2026-12-08, hors pipeline, hauteur des poignets lissée ~0,1 s, chaîne
+    T04 → T06b) :
+    - reference-01 : points bas G / D en image 983/990, 1213/1216, 1416/1411, 1591/1592 (écart
+      ≤ 7 images) ; en monde (relatif aux hanches) 965/990, 1195/1210, 1419/1404, 1593/1596
+      (jusqu'à 25 images) : fond **en V net en image, plat en monde**. Cycles 990 → 1215 → 1413 →
+      1592 : 0,94, 0,83, 0,75 s (les tours accélèrent).
+    - Hindelang : poignets très lacunaires ; minimums du D en 1592, 1765, 1904, soit 36, 30 et 27
+      images après les poses T08 (Δ > 0 attendu) ; plusieurs « minimums » tombent au bord d'un
+      trou (un bord de NaN n'est pas un minimum).
+    - Écart D − G (monde) quand les deux sont visibles : vertical 1,3 ± 5,0 cm (Hindelang),
+      0,6 ± 2,1 cm (reference-01) ; norme 29 ± 9 / 21 ± 9 cm ; azimut horizontal balayant 200° /
+      120° → l'écart horizontal **tourne**, un vecteur moyen constant n'a pas de sens ; le
+      vertical est quasi nul.
+  - Diagnostic des trous de la pointe D sur reference-01 (2026-12-08) : **visibilité brute**
+    (0,2 à 0,4 au creux, sans interruption) ; la règle des 20 m/s n'y est pour rien. T06b n'ajoute
+    que 13 images devant le 3e trou (1490-1502, comblées avant via un îlot court) ; ce trou
+    (1503-1535, 138 ms) dépassait déjà 100 ms. Les « 71-75 % » portaient sur des fenêtres plus
+    larges que les trous. La pointe **réapparaît pied encore en l'air** : h = 0,28 / 0,14 / 0,26
+    tibia à la fin des trous (1152, 1351, 1536), puis descend vers ~0,04 en une douzaine
+    d'images → le flanc de pose est lisible sur des données finies, c'est la règle « bosse
+    interrompue par un NaN » de T07a qui le refuse. Le talon D reste fiable pendant les trous.
+  - Repérage manuel reference-01, passage 1 (étudiant, 2026-12-08) : levers 1074, 1272, 1463 ;
+    poses 1158, 1355, 1546 (toutes après la fin des trous de la pointe D). T07a : levers +9,
+    +14, +13 images (38 à 58 ms de retard).
+  - Diagnostics (2026-12-08, hors pipeline) :
+    - Retard des levers : avant le lever, h n'est pas à 0 mais sur un plateau de 0,09 à 0,11
+      tibia (pied D plus **bas** en image que le G : perspective de la vue dans l'axe), puis creuse
+      jusqu'à 0,00-0,03 avant de monter. L'écart signé change de signe : |·| fabrique un V, et la
+      descente de flanc s'arrête au fond du V (passage du pied D au niveau du pied G), pas au
+      début de la montée. Même famille que la bosse de perspective après la pose (correctif du
+      signe dans la fusion).
+    - Talon D pendant les trous de la pointe : talon G − talon D reste à 0,5-0,86 tibia et ne
+      redescend qu'à l'approche de la pose (0,20 en fin de trou 1, 0,04 puis −0,09 à la pose) ; en
+      double appui il vaut 0 ± 0,3 (min −0,31, max 0,28). Il prouve la continuité de l'appui
+      simple, mais son niveau de fin de trou recoupe la plage du double appui.
+    - Ablation Hindelang (pointe D masquée 30 images au milieu de chaque appui simple) : chaque
+      phase est coupée en deux, `(lever, None)` + `(None, pose)`, avec les **mêmes** 6 instants
+      que sans masque (h = 0,49 à 0,65 en sortie de masque, le fragment repasse le seuil haut). Sur
+      reference-01, le fragment après le trou plafonne à 0,28 / 0,14 / 0,26 < seuil haut 0,30 :
+      il est écarté, d'où les poses manquantes. Le blocage est dans la fusion
+      (`_merge_non_ground_gaps` refuse de fusionner à travers un NaN), pas dans la descente.
+  - Correctif 1, première version (pente sur l'écart signé orienté, retour au sol sur `s`),
+    contrôle du 2026-12-08 (détecteur HEAD → version signée, écart au passage 1) :
+    - Hindelang : levers inchangés (1479, 1669, 1815) ; poses 1554 → **1564**, 1736 → **1742**,
+      1880 = (P1 : 1556, 1735, 1877 → écarts −2, +1, +3 deviennent **+8, +7, +3**). Prédiction
+      (0, au plus 1-2 images) démentie : la descente suit désormais la bosse de perspective
+      d'après la pose (pied D qui « s'enfonce » à −0,18 tibia), ce que le V de |h| arrêtait au
+      passage par zéro. Le test `does_not_merge_post_touchdown_perspective_bump` (130 → 140)
+      le signalait.
+    - reference-01 : levers 1083/1286/1476 → 1077/1280/1471 (P1 : 1074, 1272, 1463 → +3, +8,
+      +8 au lieu de +9, +14, +13) ; poses toujours `None` (correctif 2).
+    - Conclusion : la pente signée seule ne sait pas où est le sol ; le passage par zéro de |h|
+      est juste quand le sol est à 0 (Hindelang, côté pose) et faux quand il est décalé
+      (reference-01, côté lever). Reste aussi un retard de 3 à 8 images sur les levers de
+      reference-01 (montée lente au décollage, pente < 2,5 tibia/s, seuil réglé en vue de côté).
+  - Correctif 1, version finale (2026-12-08) : lever daté par la pente orientée seule ; niveau de
+    sol `s_pre` = médiane du signal orienté sur les images finies hors `above_low` dans les 100 ms
+    avant le lever (arrêt au premier NaN, repli 0,0) ; pose datée au premier de « pente sous le
+    seuil après patience » ou « signal orienté lissé (Savitzky-Golay, même fenêtre) ≤ s_pre ».
+    Mesures avant codage : s_pre = +0,02 / +0,02 / +0,06 (Hindelang), −0,09 / −0,11 / −0,08
+    (reference-01) ; après les poses de reference-01, l'écart signé se stabilise à +0,04 / 0,00 /
+    −0,03, pas à s_pre (rotation de ~180° pendant l'appui simple) : la condition de plancher ne
+    s'y déclenche pas, c'est la pente qui arrête (limite connue). Contrôle : Hindelang identique
+    à HEAD (6 instants) ; levers reference-01 1077 / 1280 / 1471 (P1 +3, +8, +8), conformes à la
+    prédiction ; poses reference-01 toujours `None` (correctif 2).
+  - Suites de la relecture du correctif 1 : piège du test du plateau bruité armé (creux de 6 px
+    en 217, assertion intermédiaire ; la mutation « signal brut » donne une pose en 217) ;
+    repli de `s_pre` à 0,0 conservé, avec au moins 3 images contiguës avant le lever
+    (`_MIN_PRE_LIFTOFF_SAMPLES`) ; contrôle inchangé (Hindelang = HEAD, levers reference-01
+    1077 / 1280 / 1471). À reprendre en T09 : dans ce test bruité (±0,03 tibia), le lever est daté
+    en 95 pour une bosse qui commence en 100 (dérive de 5 images côté lever).

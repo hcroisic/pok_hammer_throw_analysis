@@ -13,6 +13,7 @@ from hammer.pipeline.config import (
     SUPPORT_LOW_THRESHOLD_TIBIA,
     SUPPORT_MIN_DOUBLE_SUPPORT_S,
     SUPPORT_MIN_DURATION_S,
+    SUPPORT_PRE_LIFTOFF_WINDOW_S,
     SUPPORT_SAVGOL_WINDOW_S,
 )
 from hammer.pipeline.pose import validate_positions_and_timestamps
@@ -27,6 +28,8 @@ _LEFT_FOOT_INDEX = 31
 _RIGHT_FOOT_INDEX = 32
 _FOOT_LANDMARKS = (_LEFT_HEEL, _RIGHT_HEEL, _LEFT_FOOT_INDEX, _RIGHT_FOOT_INDEX)
 _MIN_LANDMARKS = 33
+
+_MIN_PRE_LIFTOFF_SAMPLES = 3
 
 
 @dataclass(frozen=True)
@@ -89,28 +92,29 @@ def _compute_median_tibia_px(
     return float(np.median(valid))
 
 
-def _compute_smoothed_slope(
-    h: NDArray[np.float64],
+def _compute_smoothed_signal_and_slope(
+    signal: NDArray[np.float64],
     timestamps: NDArray[np.float64],
     window_s: float,
-) -> NDArray[np.float64]:
-    """Calcule dh/dt (tibia/s) par filtre de Savitzky-Golay d'ordre 3 par segment fini.
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Calcule le signal lissé et d(signal)/dt (tibia/s) par Savitzky-Golay d'ordre 3 par segment.
 
-    Tout segment fini plus court que la fenêtre Savitzky-Golay conserve une pente NaN (pas de
+    Tout segment fini plus court que la fenêtre Savitzky-Golay conserve des valeurs NaN (pas de
     repli sur des différences finies brutes). Ces images sont alors traitées comme illisibles :
     exclues de la détection (`above_low`) et regroupées dans `unreadable_intervals`.
     """
-    n_frames = h.shape[0]
+    n_frames = signal.shape[0]
+    smoothed = np.full(n_frames, np.nan, dtype=np.float64)
     slope = np.full(n_frames, np.nan, dtype=np.float64)
     if n_frames < 2:
-        return slope
+        return smoothed, slope
 
     dt = float(np.median(np.diff(timestamps)))
     window_len = max(5, int(round(window_s / dt)))
     if window_len % 2 == 0:
         window_len += 1
 
-    finite = np.isfinite(h)
+    finite = np.isfinite(signal)
     padded = np.concatenate(([False], finite, [False]))
     diff = np.diff(padded.astype(np.int8))
     starts = np.flatnonzero(diff == 1)
@@ -119,11 +123,13 @@ def _compute_smoothed_slope(
     for start, end in zip(starts, ends, strict=True):
         seg_len = int(end - start)
         if seg_len >= window_len:
+            seg = signal[start:end]
+            smoothed[start:end] = savgol_filter(seg, window_length=window_len, polyorder=3, deriv=0)
             slope[start:end] = savgol_filter(
-                h[start:end], window_length=window_len, polyorder=3, deriv=1, delta=dt
+                seg, window_length=window_len, polyorder=3, deriv=1, delta=dt
             )
 
-    return slope
+    return smoothed, slope
 
 
 def _extract_unreadable_intervals(
@@ -159,7 +165,6 @@ def _extract_unreadable_intervals(
 
 
 def _merge_non_ground_gaps(
-    h: NDArray[np.float64],
     signed_h: NDArray[np.float64],
     timestamps: NDArray[np.float64],
     starts: NDArray[np.intp],
@@ -176,7 +181,7 @@ def _merge_non_ground_gaps(
             continue
 
         prev_s, prev_e = merged[-1]
-        gap = h[prev_e + 1 : s]
+        gap = signed_h[prev_e + 1 : s]
         # Ne jamais fusionner à travers un trou NaN (R2/R3)
         if gap.size > 0 and not np.all(np.isfinite(gap)):
             merged.append((s, e))
@@ -189,7 +194,11 @@ def _merge_non_ground_gaps(
             merged.append((s, e))
             continue
 
-        gap_min = float(np.min(gap)) if gap.size > 0 else float("inf")
+        # Retour au sol testé sur le signal orienté s = seg_sign * signed_h : un plateau de
+        # double appui négatif par perspective (ex. -0,10 tibia) reste bien sous `ground_threshold`.
+        seg_sign = 1.0 if prev_sign > 0.0 else -1.0
+        oriented_gap = seg_sign * gap
+        gap_min = float(np.min(oriented_gap)) if oriented_gap.size > 0 else float("inf")
         gap_duration_s = float(timestamps[s] - timestamps[prev_e])
         if gap_min > ground_threshold or gap_duration_s < min_double_support_s:
             merged[-1] = (prev_s, e)
@@ -199,24 +208,65 @@ def _merge_non_ground_gaps(
     return merged
 
 
+def _estimate_pre_liftoff_level(
+    oriented_signal: NDArray[np.float64],
+    above_low: NDArray[np.bool_],
+    timestamps: NDArray[np.float64],
+    liftoff_frame: int | None,
+    window_s: float,
+) -> float:
+    """Estime le plancher de pose par médiane de `oriented_signal` avant le lever, borné à 0.0.
+
+    Recule depuis `liftoff_frame - 1` dans la fenêtre `window_s` et s'arrête dès le premier `NaN`
+    ou la première image `above_low` (plage contiguë immédiate uniquement, sans sauter de trou).
+    Le plafond à `0.0` empêche une bosse de pivot positive avant le lever de couper la pose en vol,
+    tout en abaissant le plancher sous zéro quand la perspective décale le double appui en négatif.
+    Renvoie `0.0` en repli si le lever vaut `None`, tombe à l'image `0`, ou si moins de
+    `_MIN_PRE_LIFTOFF_SAMPLES` images contiguës sont disponibles.
+    """
+    if liftoff_frame is None or liftoff_frame <= 0:
+        return 0.0
+
+    liftoff_t = float(timestamps[liftoff_frame])
+    samples: list[float] = []
+    idx = liftoff_frame - 1
+    while idx >= 0 and float(liftoff_t - timestamps[idx]) <= window_s:
+        if not np.isfinite(oriented_signal[idx]) or bool(above_low[idx]):
+            break
+        samples.append(float(oriented_signal[idx]))
+        idx -= 1
+
+    if len(samples) < _MIN_PRE_LIFTOFF_SAMPLES:
+        return 0.0
+    return min(0.0, float(np.median(samples)))
+
+
 def _descend_flank(
-    h: NDArray[np.float64],
+    signal: NDArray[np.float64],
     slope: NDArray[np.float64],
     timestamps: NDArray[np.float64],
     start_idx: int,
     step: int,
     slope_threshold: float,
     lookahead_s: float,
+    *,
+    floor_value: float | None = None,
 ) -> tuple[int | None, bool]:
-    """Descend un flanc tant que la pente dans le sens de montée dépasse `slope_threshold`.
+    """Descend un flanc tant que la pente orientée dépasse `slope_threshold`.
 
+    `signal` et `slope` sont issus du signal orienté `seg_sign * signed_h` lissé par
+    Savitzky-Golay, ce qui évite le V artificiel de `|signed_h|` lorsque la perspective place le
+    double appui sous zéro. Si `floor_value` est fourni (côté pose), la descente s'arrête aussi
+    dès que `signal[idx] <= floor_value` pour ne pas suivre une bosse de perspective après la pose ;
+    si ce plancher est franchi pendant la fenêtre de patience `lookahead_s`, la recherche de
+    reprise s'interrompt et la fonction renvoie `idx` (le début de la pause).
     Une fenêtre de patience `lookahead_s` permet de traverser une pause courte dans le flanc
     sans dériver sur un plateau bruité ni franchir un col de pivot.
     """
-    n_frames = h.shape[0]
+    n_frames = signal.shape[0]
     if not (0 <= start_idx < n_frames):
         return None, False
-    if not np.isfinite(h[start_idx]) or not np.isfinite(slope[start_idx]):
+    if not np.isfinite(signal[start_idx]) or not np.isfinite(slope[start_idx]):
         return None, True
 
     # Pour le lever (step=-1), on descend un flanc montant (pente > 0).
@@ -225,8 +275,11 @@ def _descend_flank(
     idx = start_idx
 
     while 0 <= idx < n_frames:
-        if not np.isfinite(h[idx]) or not np.isfinite(slope[idx]):
+        if not np.isfinite(signal[idx]) or not np.isfinite(slope[idx]):
             return None, True
+
+        if floor_value is not None and float(signal[idx]) <= floor_value:
+            return idx, False
 
         if sign * float(slope[idx]) >= slope_threshold:
             idx += step
@@ -238,8 +291,10 @@ def _descend_flank(
         while (
             0 <= cand < n_frames and abs(float(timestamps[cand] - timestamps[idx])) <= lookahead_s
         ):
-            if not np.isfinite(h[cand]) or not np.isfinite(slope[cand]):
+            if not np.isfinite(signal[cand]) or not np.isfinite(slope[cand]):
                 return None, True
+            if floor_value is not None and float(signal[cand]) <= floor_value:
+                break
             if sign * float(slope[cand]) >= slope_threshold:
                 resumed_idx = cand
                 break
@@ -266,6 +321,7 @@ def detect_single_support_phases(
     savgol_window_s: float = SUPPORT_SAVGOL_WINDOW_S,
     ground_threshold_tibia: float = SUPPORT_GROUND_THRESHOLD_TIBIA,
     min_double_support_s: float = SUPPORT_MIN_DOUBLE_SUPPORT_S,
+    pre_liftoff_window_s: float = SUPPORT_PRE_LIFTOFF_WINDOW_S,
 ) -> SupportDetectionResult:
     """Détecte les phases d'appui simple sur les coordonnées image normalisées."""
     n_frames, n_landmarks = validate_positions_and_timestamps(image_positions, timestamps)
@@ -297,6 +353,10 @@ def detect_single_support_phases(
         raise ValueError(
             f"min_double_support_s doit être positif ou nul, reçu {min_double_support_s}."
         )
+    if pre_liftoff_window_s <= 0.0:
+        raise ValueError(
+            f"pre_liftoff_window_s doit être strictement positif, reçu {pre_liftoff_window_s}."
+        )
 
     if n_frames == 0:
         return SupportDetectionResult(phases=[], unreadable_intervals=[])
@@ -327,12 +387,14 @@ def detect_single_support_phases(
     y_right = np.maximum(y_px[:, _RIGHT_HEEL], y_px[:, _RIGHT_FOOT_INDEX])
     signed_h = (y_left - y_right) / tibia_px
     h = np.abs(signed_h)
-    slope = _compute_smoothed_slope(h, timestamps, savgol_window_s)
+    smoothed_signed_h, signed_slope = _compute_smoothed_signal_and_slope(
+        signed_h, timestamps, savgol_window_s
+    )
     unreadable_intervals = _extract_unreadable_intervals(
-        ~np.isfinite(h) | ~np.isfinite(slope), timestamps
+        ~np.isfinite(h) | ~np.isfinite(signed_slope), timestamps
     )
 
-    above_low = np.isfinite(h) & np.isfinite(slope) & (h >= low_threshold_tibia)
+    above_low = np.isfinite(h) & np.isfinite(signed_slope) & (h >= low_threshold_tibia)
     if not np.any(above_low):
         return SupportDetectionResult(phases=[], unreadable_intervals=unreadable_intervals)
 
@@ -342,7 +404,7 @@ def detect_single_support_phases(
     starts = np.flatnonzero(diff == 1)
     ends = np.flatnonzero(diff == -1) - 1
     segments = _merge_non_ground_gaps(
-        h, signed_h, timestamps, starts, ends, ground_threshold_tibia, min_double_support_s
+        signed_h, timestamps, starts, ends, ground_threshold_tibia, min_double_support_s
     )
 
     raw_phases: list[tuple[int | None, int | None, int, Literal["left", "right"], bool]] = []
@@ -351,12 +413,36 @@ def detect_single_support_phases(
         if float(np.max(h[seg_start : seg_end + 1])) < high_threshold_tibia:
             continue
 
-        # Descente sur le flanc gauche (lever) et le flanc droit (pose)
+        peak_frame = int(seg_start) + int(np.argmax(h[seg_start : seg_end + 1]))
+        seg_sign = 1.0 if float(signed_h[peak_frame]) >= 0.0 else -1.0
+        oriented_signal = seg_sign * signed_h
+        oriented_smoothed = seg_sign * smoothed_signed_h
+        oriented_slope = seg_sign * signed_slope
+
+        # 1. Lever daté par la pente orientée seule (le plateau d'avant est plat)
         liftoff, left_broken = _descend_flank(
-            h, slope, timestamps, int(seg_start) - 1, -1, flank_slope_threshold, flank_lookahead_s
+            oriented_smoothed,
+            oriented_slope,
+            timestamps,
+            int(seg_start) - 1,
+            -1,
+            flank_slope_threshold,
+            flank_lookahead_s,
         )
+        # 2. Niveau de sol local sur le double appui avant le lever (repli 0.0 si lever None)
+        pre_liftoff_level = _estimate_pre_liftoff_level(
+            oriented_signal, above_low, timestamps, liftoff, pre_liftoff_window_s
+        )
+        # 3. Pose datée au premier arrêt entre pente < seuil et s_lissé <= pre_liftoff_level
         touchdown, right_broken = _descend_flank(
-            h, slope, timestamps, int(seg_end) + 1, 1, flank_slope_threshold, flank_lookahead_s
+            oriented_smoothed,
+            oriented_slope,
+            timestamps,
+            int(seg_end) + 1,
+            1,
+            flank_slope_threshold,
+            flank_lookahead_s,
+            floor_value=pre_liftoff_level,
         )
 
         # Filtre de durée minimale : maintenu sur les bords de vidéo, levé uniquement
@@ -366,8 +452,6 @@ def detect_single_support_phases(
             t_end = timestamps[touchdown] if touchdown is not None else timestamps[int(seg_end)]
             if float(t_end - t_start) < min_duration_s:
                 continue
-
-        peak_frame = int(seg_start) + int(np.argmax(h[seg_start : seg_end + 1]))
 
         # Identification du pied levé par comportement (plus petit y image)
         right_higher = int(

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from hammer.pipeline.events import detect_single_support_phases
+from hammer.pipeline.events import _estimate_pre_liftoff_level, detect_single_support_phases
 
 # Indices MediaPipe Pose utilisés par T07a
 LEFT_KNEE = 25
@@ -645,3 +645,120 @@ def test_detect_single_support_single_frame_island_above_high_produces_no_phase(
     assert len(result.unreadable_intervals) == 1
     assert result.unreadable_intervals[0].start_frame == 89
     assert result.unreadable_intervals[0].end_frame == 111
+
+
+@pytest.mark.parametrize(
+    ("fps", "n_frames", "start_frame", "end_frame"),
+    [
+        (240.0, 360, 100, 220),
+        (120.0, 180, 50, 110),
+    ],
+)
+def test_detect_single_support_dates_flanks_without_v_bias_under_perspective(
+    fps: float,
+    n_frames: int,
+    start_frame: int,
+    end_frame: int,
+) -> None:
+    """En vue dans l'axe, un pied droit abaissé de 5 px (0,1 tibia) par la perspective en double
+    appui ne doit pas retarder le lever ni avancer la pose à cause du V de |signed_h|."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        n_frames, fps=fps, tibia_px=tibia_px
+    )
+    # Perspective constante:pied droit abaissé de 5 px (+y en coordonnées image -> signed_h = -0,10)
+    positions[:, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] += 5.0 / image_size[1]
+
+    # Bosse de 40 px sur 0,5 s : croise y_left à ~20 ms (~5 img à 240 i/s, ~2-3 img à 120 i/s)
+    _add_lift_bump(
+        positions,
+        start_frame,
+        end_frame,
+        height_px=40.0,
+        image_height=image_size[1],
+    )
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 1
+    phase = result.phases[0]
+    assert phase.liftoff_frame is not None
+    assert phase.touchdown_frame is not None
+    assert abs(phase.liftoff_frame - start_frame) <= 1
+    assert abs(phase.touchdown_frame - end_frame) <= 1
+
+
+def test_detect_single_support_noisy_plateau_floor_stops_pose_without_early_noise_trigger() -> None:
+    """Un plateau négatif bruité (-0,09 ± 0,03 tibia) et un creux de bruit en bas de flanc ne
+    doivent pas arrêter la pose trop tôt ni la laisser plonger en perspective."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    n_frames = 360
+    positions, timestamps, interpolated = _make_standing_sequence(
+        n_frames, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    # En station debout, les deux pieds partagent la même hauteur initiale (pied gauche constant)
+    y_left_px = positions[:, RIGHT_HEEL, 1].copy() * image_size[1]
+
+    rng = np.random.default_rng(42)
+    # Plateau de double appui autour de -0,09 tibia (+4,5 px en y image) avec bruit ±0,03 tibia
+    plateau_px = 4.5 + rng.uniform(-1.5, 1.5, size=n_frames)
+    positions[:, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] += (plateau_px / image_size[1])[:, None]
+
+    # Bosse d'appui simple de 40 px (0,80 tibia) entre 100 et 220
+    _add_lift_bump(positions, 100, 220, height_px=40.0, image_height=image_size[1])
+
+    # Creux de bruit isolé (-0,12 tibia = +6,0 px) 3 images avant la pose (217) :
+    # le signal brut passe nettement sous le plancher (~ -0,084), mais le lissage SavGol
+    # garde la courbe au-dessus et évite un arrêt prématuré en 217.
+    positions[217, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] += 6.0 / image_size[1]
+
+    # Bosse de perspective post-pose qui plonge 9 px (0,18 tibia) sous le plateau
+    post_t = np.arange(31, dtype=np.float64) / 30.0
+    post_dip_px = 9.0 * np.sin(np.pi * post_t)
+    positions[220:251, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] += (post_dip_px / image_size[1])[:, None]
+
+    # Preuve que le piège est armé : le brut en 217 est franchement sous le plancher du plateau
+    y_right_px = (
+        np.maximum(positions[:, RIGHT_HEEL, 1], positions[:, RIGHT_FOOT_INDEX, 1]) * image_size[1]
+    )
+    raw_signed_h = (y_left_px - y_right_px) / tibia_px
+    expected_floor = min(0.0, float(np.median(raw_signed_h[70:95])))
+    assert float(raw_signed_h[217]) < expected_floor - 0.02
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 1
+    phase = result.phases[0]
+    assert phase.touchdown_frame is not None
+    assert abs(phase.touchdown_frame - 220) <= 2
+
+
+def test_estimate_pre_liftoff_level_fallbacks_and_min_samples() -> None:
+    """Repli à 0.0 si lever absent/bord ou < 3 images contiguës ; médiane robuste dès 3 images."""
+    timestamps = np.arange(40, dtype=np.float64) / 240.0
+    above_low = np.zeros(40, dtype=bool)
+    signal = np.full(40, -0.10, dtype=np.float64)
+
+    # Lever None ou à l'image 0 -> 0.0
+    assert _estimate_pre_liftoff_level(signal, above_low, timestamps, None, 0.10) == 0.0
+    assert _estimate_pre_liftoff_level(signal, above_low, timestamps, 0, 0.10) == 0.0
+
+    # Seulement 2 images contiguës avant le lever (bord ou NaN juste devant) -> 0.0
+    assert _estimate_pre_liftoff_level(signal, above_low, timestamps, 2, 0.10) == 0.0
+    signal_with_nan = signal.copy()
+    signal_with_nan[17] = np.nan
+    signal_with_nan[18:20] = -0.25  # 2 points bruités isolés avant le lever en 20
+    assert _estimate_pre_liftoff_level(signal_with_nan, above_low, timestamps, 20, 0.10) == 0.0
+
+    # Dès 3 images contiguës (17..19), un point bruité isolé ne suffit plus à dicter le plancher
+    signal_three = signal.copy()
+    signal_three[16] = np.nan
+    signal_three[17:20] = [-0.10, -0.10, -0.25]
+    assert _estimate_pre_liftoff_level(signal_three, above_low, timestamps, 20, 0.10) == -0.10
+
+    # Un point above_low arrête la remontée sans sauter par-dessus
+    above_blocking = above_low.copy()
+    above_blocking[18] = True
+    assert _estimate_pre_liftoff_level(signal, above_blocking, timestamps, 20, 0.10) == 0.0

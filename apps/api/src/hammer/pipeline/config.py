@@ -48,3 +48,6 @@ SUPPORT_FLANK_LOOKAHEAD_S: float = 0.02  # fenêtre de patience (s) pour travers
 SUPPORT_SAVGOL_WINDOW_S: float = 0.03  # ~7 images à 240 i/s (ordre 3)
 SUPPORT_GROUND_THRESHOLD_TIBIA: float = 0.08  # hauteur max pour valider un retour au sol
 SUPPORT_MIN_DOUBLE_SUPPORT_S: float = 0.08  # durée min d'un double appui entre deux bosses
+
+# Fenêtre précédant le lever utilisée pour estimer le niveau de sol local (médiane signée).
+SUPPORT_PRE_LIFTOFF_WINDOW_S: float = 0.10
