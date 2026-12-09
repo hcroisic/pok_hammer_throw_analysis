@@ -51,3 +51,17 @@ SUPPORT_MIN_DOUBLE_SUPPORT_S: float = 0.08  # durée min d'un double appui entre
 
 # Fenêtre précédant le lever utilisée pour estimer le niveau de sol local (médiane signée).
 SUPPORT_PRE_LIFTOFF_WINDOW_S: float = 0.10
+
+# Nombre minimal d'images contiguës avant le lever pour estimer le plancher de pose par médiane
+# (minimum statistique pour qu'un point bruité isolé ne dicte pas le plancher).
+SUPPORT_MIN_PRE_LIFTOFF_SAMPLES: int = 3
+
+# Seuil de retour au sol du talon (écart signé talon G - talon D, en tibia) pour valider un pont
+# à travers un trou de la pointe : sur reference-01, le double appui s'étale de -0,31 à +0,28 tibia
+# (H7 : le talon reste plus haut que la pointe), contre 0,54-0,86 en milieu d'appui simple.
+SUPPORT_HEEL_GROUND_THRESHOLD_TIBIA: float = 0.30
+
+# Amplitude minimale de remontée du talon après un passage sous le seuil sol pour caractériser un
+# nouveau lever caché dans un trou de la pointe (aligné sur le seuil bas 0,15 tibia, au-dessus du
+# bruit image-à-image mais bien sous la hauteur d'un second appui simple).
+SUPPORT_HEEL_REBOUND_THRESHOLD_TIBIA: float = 0.15

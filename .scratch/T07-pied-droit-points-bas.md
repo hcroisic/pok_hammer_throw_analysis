@@ -218,3 +218,24 @@
     (`_MIN_PRE_LIFTOFF_SAMPLES`) ; contrôle inchangé (Hindelang = HEAD, levers reference-01
     1077 / 1280 / 1471). À reprendre en T09 : dans ce test bruité (±0,03 tibia), le lever est daté
     en 95 pour une bosse qui commence en 100 (dérive de 5 images côté lever).
+  - Correctif 2 (recollage à travers un trou de la pointe D), prédictions **avant codage**
+    (étudiant, 2026-12-08) :
+    - reference-01 : poses datées par la pente (s_pre ≈ −0,10 jamais atteint après la rotation),
+      pente locale passant sous 2,5 tibia/s juste après chaque pose manuelle → ~1161-1163 (+3 à
+      +5 sur 1158), ~1356-1358 (+1 à +3 sur 1355), ~1547-1549 (+1 à +3 sur 1546) ; levers
+      inchangés (1077, 1280, 1471) ; `has_internal_gap = True` ×3 ; zones illisibles des trous
+      conservées (CA5).
+    - Hindelang sans masque : 6 instants inchangés, `has_internal_gap = False` ×3, aucune zone
+      illisible (recollage jamais sollicité).
+    - Ablation Hindelang (pointe D masquée 30 images au milieu de chaque appui) : 3 phases
+      recollées au lieu de 6 demi-phases, `has_internal_gap = True`, mêmes 6 instants, 3 zones
+      illisibles (le masque reste loin des fenêtres Savitzky-Golay des flancs).
+      #### Contrôle après implémentation (correctif 2)
+
+- **Tests :** `make check` vert (`ruff`, `mypy`, 140 tests API dont 42 dans `test_events.py`, 2 tests front).
+- **`reference-01` :**
+  - Poses : `1162 / 1357 / 1547` (prédit : `1161–1163 / 1356–1358 / 1547–1549` ; écart au repérage manuel P1 : `+4, +2, +1` images).
+  - Levers : `1077 / 1280 / 1471` (inchangés).
+  - `has_internal_gap = True` sur les 3 phases ; les 4 `unreadable_intervals` (CA5) sont conservés.
+- **Hindelang sans masque :** 6 instants strictement inchangés (`1479/1554`, `1669/1736`, `1815/1880`), `has_internal_gap = False` × 3, aucune zone illisible.
+- **Ablation Hindelang (pointe D masquée 30 images / 125 ms au milieu de chaque appui) :** 3 phases recollées avec les 6 mêmes instants exacts (`1479/1554`, `1669/1736`, `1815/1880`), `has_internal_gap = True` × 3, 3 zones illisibles CA5 conservées (contre 5 morceaux et perte du lever `1669` sur `HEAD`).

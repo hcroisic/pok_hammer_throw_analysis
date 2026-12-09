@@ -9,10 +9,13 @@ from hammer.pipeline.config import (
     SUPPORT_FLANK_LOOKAHEAD_S,
     SUPPORT_FLANK_SLOPE_THRESHOLD_TIBIA_PER_S,
     SUPPORT_GROUND_THRESHOLD_TIBIA,
+    SUPPORT_HEEL_GROUND_THRESHOLD_TIBIA,
+    SUPPORT_HEEL_REBOUND_THRESHOLD_TIBIA,
     SUPPORT_HIGH_THRESHOLD_TIBIA,
     SUPPORT_LOW_THRESHOLD_TIBIA,
     SUPPORT_MIN_DOUBLE_SUPPORT_S,
     SUPPORT_MIN_DURATION_S,
+    SUPPORT_MIN_PRE_LIFTOFF_SAMPLES,
     SUPPORT_PRE_LIFTOFF_WINDOW_S,
     SUPPORT_SAVGOL_WINDOW_S,
 )
@@ -28,8 +31,6 @@ _LEFT_FOOT_INDEX = 31
 _RIGHT_FOOT_INDEX = 32
 _FOOT_LANDMARKS = (_LEFT_HEEL, _RIGHT_HEEL, _LEFT_FOOT_INDEX, _RIGHT_FOOT_INDEX)
 _MIN_LANDMARKS = 33
-
-_MIN_PRE_LIFTOFF_SAMPLES = 3
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ class SingleSupportPhase:
     lifted_label: Literal["left", "right"]
     label_consistent: bool
     has_interpolated_boundary: bool
+    has_internal_gap: bool = False
 
 
 @dataclass(frozen=True)
@@ -164,15 +166,109 @@ def _extract_unreadable_intervals(
     return intervals
 
 
+def _heel_proves_continuity(
+    oriented_heel_gap: NDArray[np.float64],
+    gap_timestamps: NDArray[np.float64],
+    heel_ground_threshold: float,
+    heel_rebound_threshold: float,
+    min_double_support_s: float,
+    *,
+    post_gap_max: float | None = None,
+) -> bool:
+    """Vérifie si l'écart orienté des talons prouve que le pied reste en l'air pendant un écart.
+
+    Refuse la continuité (renvoie `False`) dès que :
+    - le talon est `NaN` sur au moins une image de l'écart (aucune preuve) ;
+    - le talon reste dans la zone sol (`<= heel_ground_threshold`) sur tout l'écart
+      (aucune preuve positive d'appui simple, même sur un trou très court) ;
+    - le talon redescend au niveau du sol (`<= heel_ground_threshold`) puis remonte d'au moins
+      `heel_rebound_threshold` dans la suite de l'écart ou dans le segment suivant
+      (`post_gap_max`, si fourni) ;
+    - le talon reste dans la zone sol (`<= heel_ground_threshold`) sur une plage contiguë d'au
+      moins `min_double_support_s` (pose déjà survenue ; durée comptée sur les `N - 1`
+      intervalles intérieurs de la plage).
+    """
+    if oriented_heel_gap.size == 0:
+        return True
+    if not np.all(np.isfinite(oriented_heel_gap)):
+        return False
+    if not np.any(oriented_heel_gap > heel_ground_threshold):
+        return False
+
+    suffix_max = np.maximum.accumulate(oriented_heel_gap[::-1])[::-1]
+    if post_gap_max is not None:
+        suffix_max = np.maximum(suffix_max, post_gap_max)
+    touched_and_rebounded = np.any(
+        (oriented_heel_gap <= heel_ground_threshold)
+        & ((suffix_max - oriented_heel_gap) >= heel_rebound_threshold)
+    )
+    if bool(touched_and_rebounded):
+        return False
+
+    at_ground = oriented_heel_gap <= heel_ground_threshold
+    if np.any(at_ground):
+        padded = np.concatenate(([False], at_ground, [False]))
+        diff = np.diff(padded.astype(np.int8))
+        run_starts = np.flatnonzero(diff == 1)
+        run_ends = np.flatnonzero(diff == -1) - 1
+        for rs, re in zip(run_starts, run_ends, strict=True):
+            if float(gap_timestamps[int(re)] - gap_timestamps[int(rs)]) >= min_double_support_s:
+                return False
+
+    return True
+
+
+def _gap_has_ground_contact(
+    oriented_signal: NDArray[np.float64],
+    readable: NDArray[np.bool_],
+    timestamps: NDArray[np.float64],
+    prev_e: int,
+    s: int,
+    ground_threshold: float,
+    min_double_support_s: float,
+) -> bool:
+    """Indique si l'intervalle `(prev_e, s)` prouve un retour au sol (double appui).
+
+    Règle unique pour les écarts entièrement lisibles et mixtes : retour au sol dès que la durée
+    totale `timestamps[s] - timestamps[prev_e]` (`N + 1` intervalles, images voisines `prev_e`
+    et `s` incluses) atteint `min_double_support_s` et qu'au moins une image lisible de l'écart
+    vérifie `oriented_signal <= ground_threshold`. Ajouter un `NaN` ne durcit donc jamais la
+    condition de refus sur les images lisibles de la pointe (un contact entièrement masqué relève
+    ensuite du critère talon).
+    """
+    gap_readable = readable[prev_e + 1 : s]
+    if gap_readable.size == 0:
+        return False
+
+    gap_duration_s = float(timestamps[s] - timestamps[prev_e])
+    if gap_duration_s < min_double_support_s:
+        return False
+
+    readable_vals = oriented_signal[prev_e + 1 : s][gap_readable]
+    if readable_vals.size == 0:
+        return False
+    return float(np.min(readable_vals)) <= ground_threshold
+
+
 def _merge_non_ground_gaps(
     signed_h: NDArray[np.float64],
+    signed_h_heel: NDArray[np.float64],
+    readable: NDArray[np.bool_],
     timestamps: NDArray[np.float64],
     starts: NDArray[np.intp],
     ends: NDArray[np.intp],
     ground_threshold: float,
     min_double_support_s: float,
+    heel_ground_threshold: float,
+    heel_rebound_threshold: float,
 ) -> list[tuple[int, int]]:
-    """Fusionne deux segments consécutifs si le même pied reste en l'air entre eux."""
+    """Fusionne deux segments consécutifs si le même pied reste en l'air entre eux.
+
+    Évalue d'abord les images lisibles de la pointe sur tout l'écart. S'il contient au moins une
+    image illisible (`~readable`), exige une preuve positive du talon (`> heel_ground_threshold`)
+    sur chaque sous-trou illisible et vérifie l'absence de pose (maintien au sol et rebond
+    prolongé jusqu'au segment suivant) sur l'ensemble de l'écart `prev_e + 1 : s`.
+    """
     merged: list[tuple[int, int]] = []
     for seg_start, seg_end in zip(starts, ends, strict=True):
         s, e = int(seg_start), int(seg_end)
@@ -181,31 +277,112 @@ def _merge_non_ground_gaps(
             continue
 
         prev_s, prev_e = merged[-1]
-        gap = signed_h[prev_e + 1 : s]
-        # Ne jamais fusionner à travers un trou NaN (R2/R3)
-        if gap.size > 0 and not np.all(np.isfinite(gap)):
-            merged.append((s, e))
-            continue
-
         # Si le signe de (y_left - y_right) s'inverse, le pied a traversé le sol (ex. perspective)
-        prev_sign = float(np.median(signed_h[prev_s : prev_e + 1]))
-        curr_sign = float(np.median(signed_h[s : e + 1]))
-        if prev_sign * curr_sign <= 0.0:
+        prev_sign = float(np.nanmedian(signed_h[prev_s : prev_e + 1]))
+        curr_sign = float(np.nanmedian(signed_h[s : e + 1]))
+        if not np.isfinite(prev_sign) or not np.isfinite(curr_sign) or prev_sign * curr_sign <= 0.0:
             merged.append((s, e))
             continue
 
-        # Retour au sol testé sur le signal orienté s = seg_sign * signed_h : un plateau de
-        # double appui négatif par perspective (ex. -0,10 tibia) reste bien sous `ground_threshold`.
         seg_sign = 1.0 if prev_sign > 0.0 else -1.0
-        oriented_gap = seg_sign * gap
-        gap_min = float(np.min(oriented_gap)) if oriented_gap.size > 0 else float("inf")
-        gap_duration_s = float(timestamps[s] - timestamps[prev_e])
-        if gap_min > ground_threshold or gap_duration_s < min_double_support_s:
-            merged[-1] = (prev_s, e)
-        else:
+        oriented_signal = seg_sign * signed_h
+        if _gap_has_ground_contact(
+            oriented_signal,
+            readable,
+            timestamps,
+            prev_e,
+            s,
+            ground_threshold,
+            min_double_support_s,
+        ):
             merged.append((s, e))
+            continue
+
+        gap_readable = readable[prev_e + 1 : s]
+        if gap_readable.size > 0 and not np.all(gap_readable):
+            oriented_heel = seg_sign * signed_h_heel
+            padded_u = np.concatenate(([False], ~gap_readable, [False]))
+            diff_u = np.diff(padded_u.astype(np.int8))
+            u_starts = np.flatnonzero(diff_u == 1)
+            u_ends = np.flatnonzero(diff_u == -1) - 1
+            subgaps_have_positive_proof = True
+            for us, ue in zip(u_starts, u_ends, strict=True):
+                sub = oriented_heel[prev_e + 1 + int(us) : prev_e + 2 + int(ue)]
+                if not (
+                    bool(np.all(np.isfinite(sub)))
+                    and bool(np.any(sub > heel_ground_threshold))
+                ):
+                    subgaps_have_positive_proof = False
+                    break
+            post_gap_max = float(np.max(oriented_heel[s : e + 1]))
+            heel_ok = subgaps_have_positive_proof and _heel_proves_continuity(
+                oriented_heel[prev_e + 1 : s],
+                timestamps[prev_e + 1 : s],
+                heel_ground_threshold,
+                heel_rebound_threshold,
+                min_double_support_s,
+                post_gap_max=post_gap_max,
+            )
+            if heel_ok:
+                merged[-1] = (prev_s, e)
+            else:
+                merged.append((s, e))
+            continue
+
+        merged[-1] = (prev_s, e)
 
     return merged
+
+
+def _find_trailing_bridge_exit(
+    readable: NDArray[np.bool_],
+    above_low: NDArray[np.bool_],
+    oriented_signal: NDArray[np.float64],
+    oriented_heel: NDArray[np.float64],
+    timestamps: NDArray[np.float64],
+    seg_end: int,
+    next_seg_start: int | None,
+    ground_threshold: float,
+    heel_ground_threshold: float,
+    heel_rebound_threshold: float,
+    min_double_support_s: float,
+) -> int | None:
+    """Cherche la première image lisible après un trou de pointe suivant `seg_end`.
+
+    Couvre le cas où le pied réapparaît encore en descente mais sous `low_threshold` (aucun
+    second segment `above_low` à fusionner dans `_merge_non_ground_gaps`). Renvoie `after_idx`
+    si le talon prouve la continuité et si le pied reste au-dessus du sol ; sinon `None`.
+    """
+    n_frames = readable.shape[0]
+    search_end = next_seg_start if next_seg_start is not None else n_frames
+    if seg_end + 1 >= search_end:
+        return None
+
+    unreadable_rel = np.flatnonzero(~readable[seg_end + 1 : search_end])
+    if unreadable_rel.size == 0:
+        return None
+    gap_start = seg_end + 1 + int(unreadable_rel[0])
+
+    readable_rel = np.flatnonzero(readable[gap_start + 1 : search_end])
+    if readable_rel.size == 0:
+        return None
+    after_idx = gap_start + 1 + int(readable_rel[0])
+
+    if bool(above_low[after_idx]):
+        return None
+    if float(oriented_signal[after_idx]) <= ground_threshold:
+        return None
+
+    if not _heel_proves_continuity(
+        oriented_heel[gap_start:after_idx],
+        timestamps[gap_start:after_idx],
+        heel_ground_threshold,
+        heel_rebound_threshold,
+        min_double_support_s,
+    ):
+        return None
+
+    return after_idx
 
 
 def _estimate_pre_liftoff_level(
@@ -214,6 +391,8 @@ def _estimate_pre_liftoff_level(
     timestamps: NDArray[np.float64],
     liftoff_frame: int | None,
     window_s: float,
+    *,
+    min_samples: int = SUPPORT_MIN_PRE_LIFTOFF_SAMPLES,
 ) -> float:
     """Estime le plancher de pose par médiane de `oriented_signal` avant le lever, borné à 0.0.
 
@@ -222,7 +401,7 @@ def _estimate_pre_liftoff_level(
     Le plafond à `0.0` empêche une bosse de pivot positive avant le lever de couper la pose en vol,
     tout en abaissant le plancher sous zéro quand la perspective décale le double appui en négatif.
     Renvoie `0.0` en repli si le lever vaut `None`, tombe à l'image `0`, ou si moins de
-    `_MIN_PRE_LIFTOFF_SAMPLES` images contiguës sont disponibles.
+    `min_samples` images contiguës sont disponibles.
     """
     if liftoff_frame is None or liftoff_frame <= 0:
         return 0.0
@@ -236,7 +415,7 @@ def _estimate_pre_liftoff_level(
         samples.append(float(oriented_signal[idx]))
         idx -= 1
 
-    if len(samples) < _MIN_PRE_LIFTOFF_SAMPLES:
+    if len(samples) < min_samples:
         return 0.0
     return min(0.0, float(np.median(samples)))
 
@@ -322,6 +501,8 @@ def detect_single_support_phases(
     ground_threshold_tibia: float = SUPPORT_GROUND_THRESHOLD_TIBIA,
     min_double_support_s: float = SUPPORT_MIN_DOUBLE_SUPPORT_S,
     pre_liftoff_window_s: float = SUPPORT_PRE_LIFTOFF_WINDOW_S,
+    heel_ground_threshold_tibia: float = SUPPORT_HEEL_GROUND_THRESHOLD_TIBIA,
+    heel_rebound_threshold_tibia: float = SUPPORT_HEEL_REBOUND_THRESHOLD_TIBIA,
 ) -> SupportDetectionResult:
     """Détecte les phases d'appui simple sur les coordonnées image normalisées."""
     n_frames, n_landmarks = validate_positions_and_timestamps(image_positions, timestamps)
@@ -357,6 +538,16 @@ def detect_single_support_phases(
         raise ValueError(
             f"pre_liftoff_window_s doit être strictement positif, reçu {pre_liftoff_window_s}."
         )
+    if heel_ground_threshold_tibia < 0.0:
+        raise ValueError(
+            "heel_ground_threshold_tibia doit être positif ou nul, "
+            f"reçu {heel_ground_threshold_tibia}."
+        )
+    if heel_rebound_threshold_tibia <= 0.0:
+        raise ValueError(
+            "heel_rebound_threshold_tibia doit être strictement positif, "
+            f"reçu {heel_rebound_threshold_tibia}."
+        )
 
     if n_frames == 0:
         return SupportDetectionResult(phases=[], unreadable_intervals=[])
@@ -386,15 +577,15 @@ def detect_single_support_phases(
     y_left = np.maximum(y_px[:, _LEFT_HEEL], y_px[:, _LEFT_FOOT_INDEX])
     y_right = np.maximum(y_px[:, _RIGHT_HEEL], y_px[:, _RIGHT_FOOT_INDEX])
     signed_h = (y_left - y_right) / tibia_px
+    signed_h_heel = (y_px[:, _LEFT_HEEL] - y_px[:, _RIGHT_HEEL]) / tibia_px
     h = np.abs(signed_h)
     smoothed_signed_h, signed_slope = _compute_smoothed_signal_and_slope(
         signed_h, timestamps, savgol_window_s
     )
-    unreadable_intervals = _extract_unreadable_intervals(
-        ~np.isfinite(h) | ~np.isfinite(signed_slope), timestamps
-    )
+    readable = np.isfinite(h) & np.isfinite(signed_slope)
+    unreadable_intervals = _extract_unreadable_intervals(~readable, timestamps)
 
-    above_low = np.isfinite(h) & np.isfinite(signed_slope) & (h >= low_threshold_tibia)
+    above_low = readable & (h >= low_threshold_tibia)
     if not np.any(above_low):
         return SupportDetectionResult(phases=[], unreadable_intervals=unreadable_intervals)
 
@@ -404,20 +595,32 @@ def detect_single_support_phases(
     starts = np.flatnonzero(diff == 1)
     ends = np.flatnonzero(diff == -1) - 1
     segments = _merge_non_ground_gaps(
-        signed_h, timestamps, starts, ends, ground_threshold_tibia, min_double_support_s
+        signed_h,
+        signed_h_heel,
+        readable,
+        timestamps,
+        starts,
+        ends,
+        ground_threshold_tibia,
+        min_double_support_s,
+        heel_ground_threshold_tibia,
+        heel_rebound_threshold_tibia,
     )
 
-    raw_phases: list[tuple[int | None, int | None, int, Literal["left", "right"], bool]] = []
+    raw_phases: list[tuple[int | None, int | None, int, Literal["left", "right"], bool, bool]] = []
 
-    for seg_start, seg_end in segments:
-        if float(np.max(h[seg_start : seg_end + 1])) < high_threshold_tibia:
+    for seg_i, (seg_start, seg_end) in enumerate(segments):
+        seg_h = h[seg_start : seg_end + 1]
+        if float(np.nanmax(seg_h)) < high_threshold_tibia:
             continue
 
-        peak_frame = int(seg_start) + int(np.argmax(h[seg_start : seg_end + 1]))
+        peak_frame = int(seg_start) + int(np.nanargmax(seg_h))
         seg_sign = 1.0 if float(signed_h[peak_frame]) >= 0.0 else -1.0
         oriented_signal = seg_sign * signed_h
         oriented_smoothed = seg_sign * smoothed_signed_h
         oriented_slope = seg_sign * signed_slope
+        oriented_heel = seg_sign * signed_h_heel
+        has_internal_gap = bool(np.any(~readable[seg_start : seg_end + 1]))
 
         # 1. Lever daté par la pente orientée seule (le plateau d'avant est plat)
         liftoff, left_broken = _descend_flank(
@@ -445,6 +648,43 @@ def detect_single_support_phases(
             floor_value=pre_liftoff_level,
         )
 
+        # 4. Parade sortie de trou sous low_threshold : prolonge jusqu'à la 1re image lisible
+        # après le trou si le talon prouve que le pied est resté en l'air.
+        if touchdown is None and right_broken:
+            next_seg_start = segments[seg_i + 1][0] if seg_i + 1 < len(segments) else None
+            after_idx = _find_trailing_bridge_exit(
+                readable,
+                above_low,
+                oriented_signal,
+                oriented_heel,
+                timestamps,
+                seg_end,
+                next_seg_start,
+                ground_threshold_tibia,
+                heel_ground_threshold_tibia,
+                heel_rebound_threshold_tibia,
+                min_double_support_s,
+            )
+            if after_idx is not None:
+                touchdown_after, right_broken_after = _descend_flank(
+                    oriented_smoothed,
+                    oriented_slope,
+                    timestamps,
+                    after_idx,
+                    1,
+                    flank_slope_threshold,
+                    flank_lookahead_s,
+                    floor_value=pre_liftoff_level,
+                )
+                if (
+                    touchdown_after is not None
+                    and not right_broken_after
+                    and touchdown_after > after_idx
+                ):
+                    touchdown = touchdown_after
+                    right_broken = False
+                    has_internal_gap = True
+
         # Filtre de durée minimale : maintenu sur les bords de vidéo, levé uniquement
         # si un trou NaN tronque la phase (pour ne pas perdre t_PD).
         if not left_broken and not right_broken:
@@ -453,13 +693,12 @@ def detect_single_support_phases(
             if float(t_end - t_start) < min_duration_s:
                 continue
 
-        # Identification du pied levé par comportement (plus petit y image)
-        right_higher = int(
-            np.sum(y_right[seg_start : seg_end + 1] < y_left[seg_start : seg_end + 1])
-        )
-        seg_len = int(seg_end - seg_start + 1)
+        # Identification du pied levé par comportement (sur les seules images finies du segment)
+        seg_signed = signed_h[seg_start : seg_end + 1]
+        finite_seg = seg_signed[np.isfinite(seg_signed)]
+        right_higher = int(np.sum(finite_seg > 0.0))
         lifted_label: Literal["left", "right"] = (
-            "right" if right_higher >= seg_len - right_higher else "left"
+            "right" if right_higher >= finite_seg.size - right_higher else "left"
         )
 
         # R1 : signale si une borne datée tombe sur un point de pied interpolé
@@ -469,7 +708,9 @@ def detect_single_support_phases(
         if touchdown is not None and bool(np.any(interpolated[touchdown, _FOOT_LANDMARKS])):
             has_interp = True
 
-        raw_phases.append((liftoff, touchdown, peak_frame, lifted_label, has_interp))
+        raw_phases.append(
+            (liftoff, touchdown, peak_frame, lifted_label, has_interp, has_internal_gap)
+        )
 
     if not raw_phases:
         return SupportDetectionResult(phases=[], unreadable_intervals=unreadable_intervals)
@@ -477,14 +718,14 @@ def detect_single_support_phases(
     # Les phases complètes votent en priorité pour éviter qu'une bosse coupée ne fausse la majorité
     complete = [p for p in raw_phases if p[0] is not None and p[1] is not None]
     voters = complete if complete else raw_phases
-    n_right = sum(1 for _, _, _, label, _ in voters if label == "right")
+    n_right = sum(1 for _, _, _, label, _, _ in voters if label == "right")
     n_left = len(voters) - n_right
     dominant: Literal["left", "right"] | None = (
         "right" if n_right > n_left else ("left" if n_left > n_right else None)
     )
 
     phases: list[SingleSupportPhase] = []
-    for liftoff, touchdown, peak_frame, lifted_label, has_interp in raw_phases:
+    for liftoff, touchdown, peak_frame, lifted_label, has_interp, has_gap in raw_phases:
         liftoff_t = float(timestamps[liftoff]) if liftoff is not None else None
         touchdown_t = float(timestamps[touchdown]) if touchdown is not None else None
         duration = (
@@ -504,6 +745,7 @@ def detect_single_support_phases(
                 lifted_label=lifted_label,
                 label_consistent=(dominant is not None and lifted_label == dominant),
                 has_interpolated_boundary=has_interp,
+                has_internal_gap=has_gap,
             )
         )
 

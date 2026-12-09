@@ -72,6 +72,7 @@ def test_detect_single_support_nominal_three_turns() -> None:
     phases = result.phases
 
     assert result.unreadable_intervals == []
+    assert all(p.has_internal_gap is False for p in result.phases)
     assert len(phases) == 3
     for phase, (start, end) in zip(phases, expected, strict=True):
         assert phase.liftoff_frame is not None and abs(phase.liftoff_frame - start) <= 1
@@ -762,3 +763,363 @@ def test_estimate_pre_liftoff_level_fallbacks_and_min_samples() -> None:
     above_blocking = above_low.copy()
     above_blocking[18] = True
     assert _estimate_pre_liftoff_level(signal, above_blocking, timestamps, 20, 0.10) == 0.0
+
+
+def test_detect_single_support_bridges_toe_gap_with_exit_below_high_threshold() -> None:
+    """Correctif 2 (cas reference-01 tours 1 & 3) : un trou de la pointe droite (> 100 ms) suivi
+    d'une sortie sous le seuil haut (h = 0,25 < 0,30) est recollé quand le talon reste en l'air."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        360, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    _add_lift_bump(positions, 100, 220, height_px=40.0, image_height=image_size[1])
+
+    # Pointe droite seule masquée sur 173..207 (35 img = 146 ms) ; talon droit intact.
+    # À la sortie (208), h = 0,247 tibia (entre low=0,15 et high=0,30).
+    positions[173:208, RIGHT_FOOT_INDEX, :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 1
+    phase = result.phases[0]
+    assert phase.liftoff_frame is not None and abs(phase.liftoff_frame - 100) <= 1
+    assert phase.touchdown_frame is not None and abs(phase.touchdown_frame - 220) <= 1
+    assert phase.has_internal_gap is True
+
+    # CA5 inchangé : la zone illisible de la pointe droite reste déclarée
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 172
+    assert result.unreadable_intervals[0].end_frame == 208
+
+
+def test_detect_single_support_bridges_toe_gap_with_exit_below_low_threshold() -> None:
+    """Correctif 2 (cas reference-01 tour 2) : même si la pointe droite réapparaît sous le seuil
+    bas (h = 0,125 < 0,15) en pleine descente, la phase est prolongée pour dater la pose."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        360, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    _add_lift_bump(positions, 100, 220, height_px=40.0, image_height=image_size[1])
+
+    # Pointe droite seule masquée sur 178..213 (36 img = 150 ms).
+    # À la sortie (214), h = 0,125 tibia (< 0,15, > 0,08) et pente ≈ -5,0 tibia/s.
+    positions[178:214, RIGHT_FOOT_INDEX, :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 1
+    phase = result.phases[0]
+    assert phase.liftoff_frame is not None and abs(phase.liftoff_frame - 100) <= 1
+    assert phase.touchdown_frame is not None and abs(phase.touchdown_frame - 220) <= 1
+    assert phase.has_internal_gap is True
+
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 177
+    assert result.unreadable_intervals[0].end_frame == 214
+
+
+def test_detect_single_support_bridges_toe_gap_with_rising_heel_in_mid_air() -> None:
+    """Correctif 2 (ablation Hindelang + trou 3 coupé tôt) : un trou au sommet où le talon monte
+    de 0,54 à 0,80 sans approcher le sol fusionne les deux moitiés en une seule phase."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        360, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    _add_lift_bump(positions, 100, 220, height_px=40.0, image_height=image_size[1])
+
+    # Pointe droite masquée sur 128..164 (37 img = 154 ms) : le talon monte de 0,535 à 0,800
+    # (+0,265) dans le trou sans jamais redescendre au sol ; la sortie vaut 0,79 (>= high).
+    positions[128:165, RIGHT_FOOT_INDEX, :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 1
+    phase = result.phases[0]
+    assert phase.liftoff_frame is not None and abs(phase.liftoff_frame - 100) <= 1
+    assert phase.touchdown_frame is not None and abs(phase.touchdown_frame - 220) <= 1
+    assert phase.has_internal_gap is True
+
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 127
+    assert result.unreadable_intervals[0].end_frame == 165
+
+
+def test_detect_single_support_does_not_bridge_toe_gap_when_heel_touches_ground_and_rebounds() -> (
+    None
+):
+    """Garde-fou : si le talon redescend au sol puis remonte dans le trou (pose cachée suivie
+    d'un nouveau lever, même sans maintien >= 80 ms), les deux phases restent séparées."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        320, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    _add_lift_bump(positions, 60, 140, height_px=40.0, image_height=image_size[1])
+    _add_lift_bump(positions, 141, 221, height_px=40.0, image_height=image_size[1])
+
+    # Trou pointe droite 125..156 (133 ms) : le talon descend à 0,0 en 140-141 puis remonte à 0,44
+    # (passage sous 0,30 de 79 ms < 80 ms : isole la règle retour-au-sol + rebond).
+    positions[125:157, RIGHT_FOOT_INDEX, :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 2
+    assert result.phases[0].liftoff_frame is not None
+    assert result.phases[0].touchdown_frame is None
+    assert result.phases[1].liftoff_frame is None
+    assert result.phases[1].touchdown_frame is not None
+    assert all(p.has_internal_gap is False for p in result.phases)
+
+
+def test_detect_single_support_does_not_bridge_toe_gap_when_pose_occurred_inside_gap() -> None:
+    """Garde-fou : si le pied se pose pendant le trou et que le talon reste au sol (>= 80 ms)
+    jusqu'à la sortie, la pose reste None (on ne date pas une pose déjà passée)."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    _add_lift_bump(positions, 100, 180, height_px=40.0, image_height=image_size[1])
+
+    # Trou pointe droite 155..209 (229 ms) : la vraie pose (180) tombe dans le trou,
+    # le talon reste au sol sur 180..209 (125 ms >= 80 ms).
+    positions[155:210, RIGHT_FOOT_INDEX, :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 1
+    phase = result.phases[0]
+    assert phase.liftoff_frame is not None and abs(phase.liftoff_frame - 100) <= 1
+    assert phase.touchdown_frame is None
+    assert phase.has_internal_gap is False
+
+
+def test_detect_single_support_does_not_bridge_toe_gap_with_partial_heel_nan() -> None:
+    """Garde-fou : si le talon est NaN ne serait-ce que sur une partie du trou de la pointe,
+    la continuité n'est pas prouvée et la phase n'est pas recollée."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        360, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    _add_lift_bump(positions, 100, 220, height_px=40.0, image_height=image_size[1])
+
+    # Même scénario que le test 1 (pointe NaN 173..207), mais talon aussi NaN sur 185..190.
+    positions[173:208, RIGHT_FOOT_INDEX, :] = np.nan
+    positions[185:191, RIGHT_HEEL, :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 1
+    phase = result.phases[0]
+    assert phase.liftoff_frame is not None and abs(phase.liftoff_frame - 100) <= 1
+    assert phase.touchdown_frame is None
+    assert phase.has_internal_gap is False
+
+
+def test_detect_single_support_rejects_flat_exit_after_toe_gap() -> None:
+    """Garde-fou (point 4) : si la pointe réapparaît sous low_threshold (0,12 > 0,08) mais sur
+    un plateau déjà plat (|pente| < 2,5 tibia/s), touchdown_after == after_idx est rejeté."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        320, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    _add_lift_bump(positions, 100, 180, height_px=40.0, image_height=image_size[1])
+
+    # Pointe masquée 155..209 ; après 210, le pied reste sur un plateau plat à 0,12 tibia (6 px)
+    # pendant que le talon reste haut (0,50 tibia = 25 px) pour isoler touchdown_after > after_idx.
+    positions[155:210, RIGHT_FOOT_INDEX, :] = np.nan
+    positions[210:, RIGHT_FOOT_INDEX, 1] -= 6.0 / image_size[1]
+    positions[155:, RIGHT_HEEL, 1] -= 25.0 / image_size[1]
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 1
+    assert result.phases[0].touchdown_frame is None
+    assert result.phases[0].has_internal_gap is False
+
+
+def test_detect_single_support_does_not_merge_two_turns_on_single_missing_toe_frame() -> None:
+    """Régression (scen2) : une seule image manquante de la pointe (170) au milieu d'un double
+    appui de 250 ms ne doit pas fusionner deux tours, même si le talon reste à 0,32 tibia."""
+    image_size = (432, 320)
+    y_ground = 300.0 / image_size[1]
+    positions, timestamps, interpolated = _make_standing_sequence(400, image_size=image_size)
+    _add_lift_bump(positions, 60, 140, height_px=40.0, image_height=image_size[1])
+    _add_lift_bump(positions, 200, 280, height_px=40.0, image_height=image_size[1])
+
+    # Pivot sur la pointe : talon droit jamais sous 0,32 tibia (16 px) entre les deux appuis simples
+    positions[100:241, RIGHT_HEEL, 1] = np.minimum(
+        positions[100:241, RIGHT_HEEL, 1], y_ground - 16.0 / image_size[1]
+    )
+    # Une seule image de la pointe droite manque au milieu du double appui
+    positions[170, RIGHT_FOOT_INDEX, :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 2
+    first, second = result.phases
+    assert first.liftoff_frame is not None and abs(first.liftoff_frame - 60) <= 2
+    assert first.touchdown_frame is not None and abs(first.touchdown_frame - 140) <= 2
+    assert second.liftoff_frame is not None and abs(second.liftoff_frame - 200) <= 2
+    assert second.touchdown_frame is not None and abs(second.touchdown_frame - 280) <= 2
+    assert all(p.has_internal_gap is False for p in result.phases)
+
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 169
+    assert result.unreadable_intervals[0].end_frame == 171
+
+
+def test_detect_single_support_does_not_merge_short_ground_contact_on_distant_nan() -> None:
+    """Régression B2 (scen3) : un contact au sol court (42 ms) dans un écart >= 80 ms reste
+    refusé même si une image de la pointe manque ailleurs dans l'écart (150)."""
+    image_size = (432, 320)
+    y_ground = 300.0 / image_size[1]
+    y_near_ground = (300.0 - 6.0) / image_size[1]  # 0,12 tibia (< low=0,15, > ground=0,08)
+    positions, timestamps, interpolated = _make_standing_sequence(340, image_size=image_size)
+    _add_lift_bump(positions, 60, 140, height_px=40.0, image_height=image_size[1])
+    _add_lift_bump(positions, 191, 271, height_px=40.0, image_height=image_size[1])
+
+    # Ras du sol (0,12 tibia) de 141 à 160 et de 171 à 190 ; contact au sol de 161 à 170 (42 ms)
+    for lm in (RIGHT_HEEL, RIGHT_FOOT_INDEX):
+        positions[130:161, lm, 1] = np.minimum(positions[130:161, lm, 1], y_near_ground)
+        positions[171:202, lm, 1] = np.minimum(positions[171:202, lm, 1], y_near_ground)
+    positions[161:171, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] = y_ground
+
+    # Contrôle sans NaN : 2 phases
+    baseline = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+    assert len(baseline.phases) == 2
+
+    # Une seule image de la pointe droite manque loin du contact (150) : toujours 2 phases
+    positions[150, RIGHT_FOOT_INDEX, :] = np.nan
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 2
+    assert all(p.has_internal_gap is False for p in result.phases)
+
+
+def test_detect_single_support_refuses_mixed_gap_with_short_ground_contact_even_if_heel_high() -> (
+    None
+):
+    """Isole la règle unique de `_gap_has_ground_contact` : même si le talon reste au-dessus de
+    0,30 tibia sur l'image manquante (150), le contact lisible (161..170) dans un écart >= 80 ms
+    interdit la fusion."""
+    image_size = (432, 320)
+    y_ground = 300.0 / image_size[1]
+    y_near_ground = (300.0 - 6.0) / image_size[1]  # 0,12 tibia
+    y_high_heel = (300.0 - 17.5) / image_size[1]  # 0,35 tibia (> heel_ground_threshold=0,30)
+    positions, timestamps, interpolated = _make_standing_sequence(340, image_size=image_size)
+    _add_lift_bump(positions, 60, 140, height_px=40.0, image_height=image_size[1])
+    _add_lift_bump(positions, 191, 271, height_px=40.0, image_height=image_size[1])
+
+    positions[130:161, RIGHT_FOOT_INDEX, 1] = np.minimum(
+        positions[130:161, RIGHT_FOOT_INDEX, 1], y_near_ground
+    )
+    positions[171:202, RIGHT_FOOT_INDEX, 1] = np.minimum(
+        positions[171:202, RIGHT_FOOT_INDEX, 1], y_near_ground
+    )
+    positions[161:171, RIGHT_FOOT_INDEX, 1] = y_ground
+    # Talon haut pendant le pivot sur la pointe : `_heel_proves_continuity` accepterait seul
+    positions[130:202, RIGHT_HEEL, 1] = np.minimum(positions[130:202, RIGHT_HEEL, 1], y_high_heel)
+    positions[150, RIGHT_FOOT_INDEX, :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 2
+    assert all(p.has_internal_gap is False for p in result.phases)
+
+
+def test_detect_single_support_rejects_toe_gap_when_heel_stays_in_ground_zone_throughout() -> None:
+    """Isole la preuve positive du talon : si un trou court (21 ms) masque tout le contact au sol
+    tandis que le talon reste plat dans la zone sol (<= 0,30), le recollage est refusé."""
+    image_size = (432, 320)
+    y_ground = 300.0 / image_size[1]
+    y_near_ground = (300.0 - 6.0) / image_size[1]  # 0,12 tibia (> 0,08)
+    positions, timestamps, interpolated = _make_standing_sequence(340, image_size=image_size)
+    _add_lift_bump(positions, 60, 140, height_px=40.0, image_height=image_size[1])
+    _add_lift_bump(positions, 191, 271, height_px=40.0, image_height=image_size[1])
+
+    for lm in (RIGHT_HEEL, RIGHT_FOOT_INDEX):
+        positions[130:202, lm, 1] = np.minimum(positions[130:202, lm, 1], y_near_ground)
+    # Contact au sol bref (161..165 = 21 ms < 80 ms) entièrement masqué sur la pointe ;
+    # le talon reste à 0,0 sans rebond sur tout le sous-trou.
+    positions[161:166, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] = y_ground
+    positions[161:166, RIGHT_FOOT_INDEX, :] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 2
+    assert all(p.has_internal_gap is False for p in result.phases)
+
+@pytest.mark.parametrize(
+    ("mask_start", "mask_end"),
+    [
+        (130, 153),
+        (132, 153),
+        (134, 153),
+        (128, 156),
+    ],
+)
+def test_detect_single_support_does_not_merge_when_heel_stays_grounded_beyond_subgap(
+    mask_start: int,
+    mask_end: int,
+) -> None:
+    """Régression B3 (scen4) : contact au sol (141..150) masqué sur la pointe et suivi d'un
+    plateau à 0,12 tibia (151..180) ; le talon reste au sol sur tout l'écart (>= 80 ms)."""
+    image_size = (432, 320)
+    y_ground = 300.0 / image_size[1]
+    y_near_ground = (300.0 - 6.0) / image_size[1]  # 0,12 tibia (< low=0,15, > ground=0,08)
+    positions, timestamps, interpolated = _make_standing_sequence(320, image_size=image_size)
+    _add_lift_bump(positions, 60, 140, height_px=40.0, image_height=image_size[1])
+    _add_lift_bump(positions, 181, 261, height_px=40.0, image_height=image_size[1])
+
+    # Contact au sol 141..150 (42 ms), puis pied lu à 0,12 tibia en perspective de 151 à 180
+    positions[141:151, [RIGHT_HEEL, RIGHT_FOOT_INDEX], 1] = y_ground
+    for lm in (RIGHT_HEEL, RIGHT_FOOT_INDEX):
+        positions[151:192, lm, 1] = np.minimum(positions[151:192, lm, 1], y_near_ground)
+
+    # Contrôle sans NaN : 2 phases distinctes
+    baseline = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+    assert len(baseline.phases) == 2
+
+    # Contact entièrement masqué sur la pointe : toujours 2 phases, aucune fusion
+    positions[mask_start:mask_end, RIGHT_FOOT_INDEX, :] = np.nan
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 2
+    assert all(p.has_internal_gap is False for p in result.phases)
+
+
+def test_detect_single_support_catches_heel_rebound_into_next_segment() -> None:
+    """Isole le rebond du talon vers le segment suivant (`post_gap_max`) : même si la plage
+    talon <= 0,30 dans l'écart dure < 80 ms (75 ms) et plafonne à 0,125 avant `s`, la montée
+    du second tour dans `s..e` bloque la fusion."""
+    image_size = (432, 320)
+    y_near_ground = (300.0 - 6.0) / image_size[1]  # 0,12 tibia
+    y_high_heel = (300.0 - 17.5) / image_size[1]  # 0,35 tibia (> 0,30)
+    positions, timestamps, interpolated = _make_standing_sequence(320, image_size=image_size)
+    _add_lift_bump(positions, 60, 140, height_px=40.0, image_height=image_size[1])
+    _add_lift_bump(positions, 155, 235, height_px=40.0, image_height=image_size[1])
+
+    # Pivot sur pointe avant la pose (136..140 : pointe 0,12, talon 0,35),
+    # contact plat 141..149 (37,5 ms), puis 0,12 jusqu'à l'entrée du 2e tour (150..158)
+    positions[136:141, RIGHT_FOOT_INDEX, 1] = y_near_ground
+    positions[136:141, RIGHT_HEEL, 1] = y_high_heel
+    for lm in (RIGHT_HEEL, RIGHT_FOOT_INDEX):
+        positions[150:159, lm, 1] = np.minimum(positions[150:159, lm, 1], y_near_ground)
+
+    # Contrôle sans NaN : 2 phases (écart 135..160 = 104 ms >= 80 ms, contact à 0,0)
+    baseline = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+    assert len(baseline.phases) == 2
+
+    # Masque pointe 138..149 : couvre le contact, talon = 0,35 en 138..140 (preuve positive OK),
+    # durée talon <= 0,30 sur 141..159 = 75 ms < 80 ms, max avant `s` = 0,125 < 0,15.
+    positions[138:150, RIGHT_FOOT_INDEX, :] = np.nan
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 2
+    assert all(p.has_internal_gap is False for p in result.phases)
