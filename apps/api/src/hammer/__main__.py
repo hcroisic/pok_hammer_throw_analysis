@@ -50,7 +50,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     annotate = subparsers.add_parser(
-        "annotate", help="lecteur image par image pour repérer poses et levers (tâche 8)"
+        "annotate",
+        help="lecteur image par image pour repérer poses, levers et points bas (T08, T09)",
     )
     annotate.add_argument("video", type=Path, help="chemin de la vidéo")
     annotate.add_argument(

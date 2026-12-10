@@ -106,7 +106,50 @@ def test_events_to_json_suit_le_format_de_la_verite_terrain() -> None:
         "source": "",
         "capture_fps": 240.0,
         "right_foot": [{"touchdown": 412, "takeoff": 498}],
+        "hand_low_points": [],
     }
+
+
+def test_events_to_json_liste_les_points_bas_tries_sans_doublon() -> None:
+    events = [
+        Event("low_point", 700),
+        Event("takeoff", 498),
+        Event("low_point", 508),
+        Event("touchdown", 412),
+        Event("low_point", 508),
+    ]
+
+    document = json.loads(events_to_json("reference-01", 240.0, events))
+
+    assert document["hand_low_points"] == [508, 700]
+    assert document["right_foot"] == [{"touchdown": 412, "takeoff": 498}]
+
+
+def test_pair_events_ignore_les_points_bas() -> None:
+    events = [Event("takeoff", 5), Event("low_point", 8), Event("touchdown", 10)]
+
+    assert pair_events(events) == [
+        {"touchdown": None, "takeoff": 5},
+        {"touchdown": 10, "takeoff": None},
+    ]
+
+
+def test_find_anomalies_les_points_bas_ne_cassent_pas_l_alternance_des_appuis() -> None:
+    events = [
+        Event("low_point", 2),
+        Event("takeoff", 5),
+        Event("low_point", 7),
+        Event("low_point", 9),
+        Event("touchdown", 10),
+    ]
+
+    assert find_anomalies(events) == []
+
+
+def test_find_anomalies_signale_un_point_bas_note_deux_fois() -> None:
+    warnings = find_anomalies([Event("low_point", 12), Event("low_point", 12)])
+
+    assert any("doublon : point bas noté deux fois" in warning for warning in warnings), warnings
 
 
 def test_annotate_exige_capture_fps(synthetic_video: Path) -> None:

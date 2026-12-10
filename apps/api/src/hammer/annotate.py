@@ -1,4 +1,5 @@
-"""Annotateur image par image pour le repérage manuel des appuis (tâche 8).
+"""Annotateur image par image pour le repérage manuel des appuis (tâche 8) et des points bas
+des mains (validation T09).
 
 Hors pipeline : outil de la CLI (`hammer annotate`). La vidéo est décodée une seule fois, dans
 l'ordre, pour que chaque numéro d'image soit celui que voit le pipeline (`estimate_pose` lit
@@ -6,7 +7,9 @@ aussi séquentiellement) ; le saut direct `CAP_PROP_POS_FRAMES` est imprécis su
 Les images sont gardées en mémoire encodées en JPEG (~50 Ko chacune) plutôt qu'en pixels bruts.
 
 Rien n'est écrit sur disque : les événements sont imprimés dans le terminal, au format du README
-de `tests/fixtures/reference/`, et l'étudiant les y recopie lui-même (vérité terrain).
+de `tests/fixtures/reference/`, et l'étudiant les y recopie lui-même (vérité terrain). Les points
+bas des mains (touche `b`) vont dans le champ `hand_low_points` (liste triée de numéros d'image) ;
+ils n'entrent pas dans l'alternance pose / lever du pied droit.
 """
 
 import json
@@ -21,17 +24,19 @@ import numpy as np
 from hammer.pipeline.config import MAX_CAPTURE_FPS
 from hammer.video import VideoError
 
-EventKind = Literal["touchdown", "takeoff"]
+EventKind = Literal["touchdown", "takeoff", "low_point"]
 
 WINDOW_NAME = "hammer annotate"
 NAV_STEPS: dict[int, int] = {ord("d"): 1, ord("a"): -1, ord("w"): 10, ord("s"): -10}
 KEY_PRINT = ord("p")
 KEY_TOUCHDOWN = ord("t")
 KEY_TAKEOFF = ord("l")
+KEY_LOW_POINT = ord("b")  # point bas des mains
 KEY_UNDO = ord("u")
 QUIT_KEYS = frozenset({27, ord("x")})  # Échap, x
 HELP_TEXT = (
-    "d/a : +1/-1   w/s : +10/-10   t : pose   l : lever   u : annuler   p : numero   x : quitter"
+    "d/a : +1/-1   w/s : +10/-10   t : pose   l : lever   b : point bas   u : annuler"
+    "   p : numero   x : quitter"
 )
 
 
@@ -74,10 +79,11 @@ def pair_events(events: Sequence[Event]) -> list[dict[str, int | None]]:
     """Apparie chaque pose au lever qui la suit, dans l'ordre des images.
 
     Un lever sans pose avant (la vidéo commence pied posé) ou une pose sans lever après (la vidéo
-    finit pied posé) gardent l'autre champ à `None` (`null` en JSON).
+    finit pied posé) gardent l'autre champ à `None` (`null` en JSON). Les points bas des mains
+    sont ignorés.
     """
     pairs: list[dict[str, int | None]] = []
-    for event in sorted(events, key=lambda e: e.frame):
+    for event in sorted(_foot_events(events), key=lambda e: e.frame):
         if event.kind == "touchdown":
             pairs.append({"touchdown": event.frame, "takeoff": None})
         elif pairs and pairs[-1]["takeoff"] is None:
@@ -87,26 +93,33 @@ def pair_events(events: Sequence[Event]) -> list[dict[str, int | None]]:
     return pairs
 
 
+def _foot_events(events: Sequence[Event]) -> list[Event]:
+    return [e for e in events if e.kind != "low_point"]
+
+
 _LABELS: dict[EventKind, tuple[str, str]] = {
     "touchdown": ("pose", "poses"),
     "takeoff": ("lever", "levers"),
+    "low_point": ("point bas", "points bas"),
 }
+_NOTED: dict[EventKind, str] = {"touchdown": "notée", "takeoff": "noté", "low_point": "noté"}
 
 
 def find_anomalies(events: Sequence[Event]) -> list[str]:
-    """Signale ce qui casserait l'alternance pose / lever de la vérité terrain."""
+    """Signale les doublons et ce qui casserait l'alternance pose / lever de la vérité terrain."""
     ordered = sorted(events, key=lambda e: e.frame)
     warnings: list[str] = []
     seen: set[tuple[EventKind, int]] = set()
     for event in ordered:
         if (event.kind, event.frame) in seen:
-            label = _LABELS[event.kind][0]
-            warnings.append(f"doublon : {label} notée deux fois à l'image {event.frame}")
+            label = f"{_LABELS[event.kind][0]} {_NOTED[event.kind]}"
+            warnings.append(f"doublon : {label} deux fois à l'image {event.frame}")
         seen.add((event.kind, event.frame))
     for frame in sorted({f for kind, f in seen if kind == "touchdown"}):
         if ("takeoff", frame) in seen:
             warnings.append(f"pose et lever notés sur la même image {frame}")
-    for previous, current in zip(ordered, ordered[1:], strict=False):
+    feet = _foot_events(ordered)
+    for previous, current in zip(feet, feet[1:], strict=False):
         if previous.kind == current.kind and previous.frame != current.frame:
             plural = _LABELS[current.kind][1]
             warnings.append(
@@ -117,14 +130,25 @@ def find_anomalies(events: Sequence[Event]) -> list[str]:
 
 
 def events_to_json(video_name: str, capture_fps: float, events: Sequence[Event]) -> str:
-    """JSON au format de `tests/fixtures/reference/README.md` ; `source` reste à remplir."""
+    """JSON de la vérité terrain (`tests/fixtures/reference/`) ; `source` reste à remplir.
+
+    Le champ `hand_low_points` (T09) est à décrire dans le README de ce dossier.
+    """
     document = {
         "video": video_name,
         "source": "",
         "capture_fps": capture_fps,
         "right_foot": pair_events(events),
+        "hand_low_points": sorted({e.frame for e in events if e.kind == "low_point"}),
     }
     return json.dumps(document, ensure_ascii=False, indent=2)
+
+
+_SCREEN_LABELS: dict[EventKind, str] = {
+    "touchdown": "POSE",
+    "takeoff": "LEVER",
+    "low_point": "POINT BAS",
+}
 
 
 def _time_ms(index: int, capture_fps: float) -> float:
@@ -150,10 +174,17 @@ def _render(
     put(title, int(40 * scale), (255, 255, 255), 1.0 * scale)
     here = [e.kind for e in events if e.frame == index]
     if here:
-        labels = " + ".join("POSE" if kind == "touchdown" else "LEVER" for kind in here)
+        labels = " + ".join(_SCREEN_LABELS[kind] for kind in here)
         put(labels, int(80 * scale), (0, 200, 255), 1.0 * scale)
     put(HELP_TEXT, height - 10, (200, 200, 200), 0.4 * scale)
     return image
+
+
+_EVENT_KEYS: dict[int, EventKind] = {
+    KEY_TOUCHDOWN: "touchdown",
+    KEY_TAKEOFF: "takeoff",
+    KEY_LOW_POINT: "low_point",
+}
 
 
 def run_annotate(video: Path, capture_fps: float, start: int = 0) -> int:
@@ -199,16 +230,16 @@ def run_annotate(video: Path, capture_fps: float, start: int = 0) -> int:
                 index = navigate(index, key, n_frames)
             elif key == KEY_PRINT:
                 print(f"image {index} ({_time_ms(index, capture_fps):.1f} ms)", flush=True)
-            elif key in (KEY_TOUCHDOWN, KEY_TAKEOFF):
-                kind: EventKind = "touchdown" if key == KEY_TOUCHDOWN else "takeoff"
+            elif key in _EVENT_KEYS:
+                kind = _EVENT_KEYS[key]
                 events.append(Event(kind, index))
-                label = "pose" if kind == "touchdown" else "lever"
+                label = _LABELS[kind][0]
                 print(
                     f"{label} : image {index} ({_time_ms(index, capture_fps):.1f} ms)", flush=True
                 )
             elif key == KEY_UNDO and events:
                 removed = events.pop()
-                print(f"annulé : {removed.kind} image {removed.frame}", flush=True)
+                print(f"annulé : {_LABELS[removed.kind][0]} image {removed.frame}", flush=True)
     finally:
         # Imprimé même après Ctrl+C ou une erreur : les annotations ne sont jamais perdues.
         cv2.destroyAllWindows()
