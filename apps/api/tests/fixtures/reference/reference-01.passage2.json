@@ -1,0 +1,12 @@
+{
+  "video": "reference-01",
+  "source": "Luminy, 7 déc. 2026, 1er lancer, passage 2 + points bas",
+  "capture_fps": 240.0,
+  "right_foot": [
+    { "touchdown": null, "takeoff": 1074 },
+    { "touchdown": 1160, "takeoff": 1271 },
+    { "touchdown": 1356, "takeoff": 1464 },
+    { "touchdown": 1547, "takeoff": null }
+  ],
+  "hand_low_points": [996, 1219, 1414, 1593]
+}

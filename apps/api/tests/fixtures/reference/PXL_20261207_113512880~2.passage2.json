@@ -1,0 +1,12 @@
+{
+  "video": "PXL_20261207_113512880~2",
+  "source": "Luminy, 7 déc. 2026, 2e lancer, passage 2",
+  "capture_fps": 240.0,
+  "right_foot": [
+    { "touchdown": null, "takeoff": 1165 },
+    { "touchdown": 1253, "takeoff": 1362 },
+    { "touchdown": 1450, "takeoff": 1535 },
+    { "touchdown": 1629, "takeoff": null }
+  ],
+  "hand_low_points": [1080, 1305, 1489, 1663]
+}
