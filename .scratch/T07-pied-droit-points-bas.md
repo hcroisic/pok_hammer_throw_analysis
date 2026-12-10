@@ -160,6 +160,33 @@
       0,6 ± 2,1 cm (reference-01) ; norme 29 ± 9 / 21 ± 9 cm ; azimut horizontal balayant 200° /
       120° → l'écart horizontal **tourne**, un vecteur moyen constant n'a pas de sens ; le
       vertical est quasi nul.
+  - Exploration T07b, bascule 2 → 1 poignet (2026-12-10, hors pipeline, chaîne T04 → T06b) :
+    signal `nanmean(y_G, y_D)` en image / tibia_px (moyenne si 2 poignets, repli sur 1, NaN si
+    aucun), Savitzky-Golay ordre 3 par segment fini, fenêtre 0,10 s (25 images), point bas =
+    maximum local de y, intérieur avec marge d'une demi-fenêtre ; G seul et D seul datés de la
+    même façon pour comparaison.
+    - reference-01 (tibia 187 px, 930-1642) : 2 poignets 32,7 %, ≥ 1 81,5 %, aucun 18,5 % ;
+      marche D − G (2 poignets fiables) +0,016 ± 0,033 tibia, |max| 0,088.
+
+      | Point bas (moy.) | 2 poignets / fenêtre | G seul | D seul | Proéminence | Marge au trou |
+      |---|---|---|---|---|---|
+      | 982 | 20 % | +1 | — (D dès 990) | 0,22 | 40 img |
+      | 1215 | 80 % | −2 | — (D dès 1208) | 0,34 | 44 img |
+      | 1413 | 100 % | +3 | −2 | 0,60 | 49 img |
+      | 1592 | 100 % | −1 | 0 | 0,82 | 54 img |
+
+      Les deux vraies bascules (982, 1215) déplacent la date de 1 à 2 images ; le seul écart de
+      3 images (1413) a 100 % de deux poignets : désaccord propre G / D (1416 / 1411), pas la
+      bascule. Aucun poignet interpolé dans les fenêtres (R1 non déclenché). La proéminence
+      croît avec les tours (0,22 → 0,82) : avec un seuil de 0,5 tibia, 982 et 1215 étaient perdus.
+    - Hindelang (tibia 47,6 px, 1338-1973) : 2 poignets 19,2 %, ≥ 1 75,1 %, aucun 24,9 % ;
+      marche D − G +0,007 ± 0,111 tibia, |max| 0,22 (tibia court : 1 px ≈ 0,02 tibia).
+      **0 tour sur 3 daté** : le signal moyen est coupé par des trous des deux poignets à la fois
+      (1402-1462 = 250 ms, 1604-1645 = 170 ms, 1765-1799 = 140 ms, 1904-1931 = 110 ms, tous
+      > 100 ms) ; les bords droits 1462, 1645, 1799, 1904 sont des bords montants censurés (le
+      point bas est dans le trou). Seul pic intérieur : 1597, proéminence 0,06 tibia à 7 images
+      d'un bord (bruit).
+    - Scripts et cache des poses hors dépôt (scratchpad de la séance), non versionnés.
   - Diagnostic des trous de la pointe D sur reference-01 (2026-12-08) : **visibilité brute**
     (0,2 à 0,4 au creux, sans interruption) ; la règle des 20 m/s n'y est pour rien. T06b n'ajoute
     que 13 images devant le 3e trou (1490-1502, comblées avant via un îlot court) ; ce trou
@@ -256,3 +283,17 @@
   du talon droit pendant le pivot en double appui.
 - **Limite physique :** un contact au sol masqué à la fois sur la pointe et sur le talon reste
   indétectable.
+
+#### Décisions T07b (avant implémentation, 2026-12-10)
+
+Mesures correspondantes : « Exploration T07b, bascule 2 → 1 poignet (2026-12-10) », plus haut
+dans la liste des décisions.
+
+- **Signal :** `nanmean(y_left_wrist, y_right_wrist)` en coordonnées image (maximum local de `y`), normalisé par `tibia_px`, lissé par Savitzky-Golay d'ordre 3 par segment fini. Aucun recalage d'offset sur la bascule 2 → 1 poignet (les deux bascules réelles restent à 1–2 images) ; l'incertitude propre de la mesure MediaPipe sur un extremum plat est documentée à `± 2–3 images` (`~10 ms` à 240 i/s, cas `1413`).
+- **Constantes dédiées dans `config.py` :**
+  - `LOW_POINT_SAVGOL_WINDOW_S = 0.10` (~10–15 % d'un tour ; marge au trou `NaN` = demi-fenêtre `0,05 s`, garantissant une fenêtre symétrique sans `mode="interp"`).
+  - `LOW_POINT_MIN_PROMINENCE_TIBIA = 0.15` (constante distincte de `SUPPORT_LOW_THRESHOLD_TIBIA` : se place entre le bruit mesuré `0,06` sur Hindelang et le plus petit vrai point bas `0,22` sur `reference-01`, avec ~1,5× de marge de chaque côté ; à revoir en T09).
+  - `LOW_POINT_MIN_DISTANCE_S = 0.35` (borne biomécanique contre les doubles pics, sous la durée minimale d'un tour élite).
+- **Censure par les trous `NaN` (CA5) :** un extremum à moins d'une demi-fenêtre d'un trou est rejeté, et la proéminence est calculée strictement à l'intérieur du segment fini (biais conservateur assumé).
+- **Traçabilité (R1 et source) :** `has_interpolated_window` est vrai si au moins un poignet effectivement utilisé dans `[idx - half_win, idx + half_win]` est interpolé ; `wrist_source` vaut `"both"` si les deux poignets sont fiables sur toute la fenêtre, `"single"` sinon.
+- **Hors périmètre T07b :** le comportement de `max(5, ...)` à basse cadence (25 i/s, qui porte la fenêtre à `0,20 s`) reste explicitement hors périmètre (déjà suivi dans les points ouverts pour T09) ; on vérifie R8 sur 120 vs 240 i/s.
