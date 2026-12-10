@@ -27,6 +27,8 @@ telles qu'elles ont été citées ; **lien exact à ajouter** pour celles qui n'
 
 | H10 | À l'entrée de chaque tour, en double appui, le lanceur pivote sur le **talon gauche**, pointe gauche levée, juste avant le lever du pied droit | T07a (fausse bosse de \|Δy\| entre pointes en double appui ; choix du point de contact de chaque pied) | Observé sur Hindelang (pointe 31 +10 px, talon 29 au sol, vers les images 1460, 1645, 1800) ; cohérent avec les transferts talon → pointe de H1 | à valider | « À l'entrée de chaque tour, le pied gauche pivote-t-il sur le talon, pointe levée, avant que le droit décolle ? Est-ce le cas chez tous vos athlètes ? » |
 
+| H11 | Les deux mains tiennent la poignée ensemble et bougent comme un seul point pendant les tours ; **avant les moulinets**, elles peuvent bouger indépendamment (une main saisit la poignée pendant que l'autre la tient ?) | T07b (`detect_hand_low_points` : reconstruction du signal des mains quand un seul poignet est fiable, décalage G/D) ; porte le point bas d'entrée, mesuré sur un seul poignet sur reference-01 (982) | Mesuré sur reference-01 (2026-12-10, image, chaîne T04 → T06b) : écart vertical D − G de 0,016 ± 0,033 tibia pendant les tours (max 0,088), mais jusqu'à ± 0,5 tibia avant le lancer (images ~300-450, changement de signe, sans inversion G/D décelée) ; cet écart a créé 3 faux points bas (382, 798, 425). Mains jointes pendant les tours : supposé | à valider + **critique** (découpage en tours, point bas d'entrée) | « Avant les moulinets, l'athlète tient-il la poignée d'une seule main, ou les deux mains bougent-elles séparément ? À partir de quel moment les deux mains sont-elles jointes sur la poignée ? » |
+
 ## Questions en attente pour le prochain échange
 
 Regroupées pour le tournage (tâche 2), avec les points ouverts de la section 12 du cadrage :
@@ -36,7 +38,9 @@ Regroupées pour le tournage (tâche 2), avec les points ouverts de la section 1
    plus, ou dernière image de contact ? (2e passage T08 : levers à 3-5 images d'écart, poses à ± 1)
 3. H5 : point bas de la boule simultané à celui des mains ? (qualitatif ; le décalage se mesure)
 4. H6 : son repère à l'œil pour le premier tour.
-5. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
+5. H11 : avant les moulinets, une seule main sur la poignée, ou deux mains qui bougent séparément ?
+   À partir de quand sont-elles jointes ? (critique : point bas d'entrée)
+6. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
 
 ## À mesurer sur nos vidéos (T07, T09)
 

@@ -297,3 +297,48 @@ dans la liste des décisions.
 - **Censure par les trous `NaN` (CA5) :** un extremum à moins d'une demi-fenêtre d'un trou est rejeté, et la proéminence est calculée strictement à l'intérieur du segment fini (biais conservateur assumé).
 - **Traçabilité (R1 et source) :** `has_interpolated_window` est vrai si au moins un poignet effectivement utilisé dans `[idx - half_win, idx + half_win]` est interpolé ; `wrist_source` vaut `"both"` si les deux poignets sont fiables sur toute la fenêtre, `"single"` sinon.
 - **Hors périmètre T07b :** le comportement de `max(5, ...)` à basse cadence (25 i/s, qui porte la fenêtre à `0,20 s`) reste explicitement hors périmètre (déjà suivi dans les points ouverts pour T09) ; on vérifie R8 sur 120 vs 240 i/s.
+
+#### Suites pour T09 : dérive de l'offset entre poignets (mesure du 2026-12-10)
+
+Dérive `|offset_après − offset_avant|` (médiane des ancres sur 0,02 s, en tibia) sur toutes les
+plages mono-poignet encadrées par deux ancres `both_valid` (chaîne T04 → T06b, 240 i/s) :
+
+| Vidéo | Plage (D seul) | Durée | Dérive | Avec 0,10 tibia | Contexte |
+|---|---|---|---|---|---|
+| reference-01 | 374–442 | 69 img | 0,621 | illisible | avant le lancer (ex-faux point bas 425) |
+| reference-01 | 1260–1305 | 46 img | 0,112 | illisible | pendant les tours (entre 1215 et 1413) |
+| Hindelang | 1544–1579 | 36 img | 0,268 | illisible | pendant les tours |
+| Hindelang | 1702–1743 | 42 img | 0,097 | gardée | pendant les tours |
+| Hindelang | 1849–1879 | 31 img | 0,004 | gardée | pendant les tours |
+- **Plage `1260–1305` et seuil de dérive provisoire :** réévaluer `LOW_POINT_MAX_OFFSET_DRIFT_TIBIA = 0.10` sur davantage de vidéos (la plage D seul `1260–1305` pendant les tours de `reference-01` est rejetée à `0,112 tibia`, et `1544–1579` sur `Hindelang` à `0,268 tibia`).
+- **Mutations T07b non couvertes individuellement :** `offset` entier au lieu de `0.5 * offset` sur une plage à deux ancres (`offset_full_2anchors`), vérification R8 (`120` vs `240 i/s`) ciblée sur `LOW_POINT_OFFSET_ANCHOR_S` et `LOW_POINT_MAX_SINGLE_WRIST_S`, et bornes strictes `<`/`<=` ou moyenne vs médiane d'ancre.
+
+- **5 plages ne font pas une distribution :** `LOW_POINT_MAX_OFFSET_DRIFT_TIBIA = 0.10` est un
+  choix provisoire, non justifié statistiquement ; à revoir en T09 sur davantage de vidéos.
+- **Pendant les tours, la dérive va de 0,004 à 0,27 tibia,** alors que l'écart D − G mesuré sur
+  les images à deux poignets vaut 0,016 ± 0,033 tibia (reference-01). Deux explications à
+  départager en T09 : bruit de l'estimateur (tibia de 48 px sur Hindelang, écart D − G ± 0,11
+  tibia) ou vrai mouvement relatif des mains.
+- **Conséquence du seuil :** 2 des 4 plages pendant les tours passent en illisible. Un point bas
+  qui y tomberait serait perdu, mais tracé dans `unreadable_intervals` (CA5), pas silencieusement.
+
+#### Décisions T07b (version finale committée — `5df4766`)
+
+- **Signal et compensation d'offset (`events.py`) :** hauteur verticale image des poignets normalisée par `tibia_px`, lissée par Savitzky-Golay d'ordre 3 par segment fini, construite sans `np.nanmean` (`RuntimeWarning` évité). Sur les plages où un seul poignet est fiable, le poignet manquant est reconstruit par `y_présent + 0.5 * offset` avec `offset = y_manquant - y_présent` estimé par médiane sur les images contiguës adjacentes `both_valid` (`LOW_POINT_OFFSET_ANCHOR_S = 0.02 s`, minimum 1 image à basse cadence), selon trois cas :
+  - **deux ancres `both_valid` :** interpolation linéaire entre `offset_before` et `offset_after` uniquement si `|offset_after - offset_before| <= LOW_POINT_MAX_OFFSET_DRIFT_TIBIA (0.10 tibia)` (sans plafond de durée, car le décalage est borné aux deux extrémités) ;
+  - **une seule ancre `both_valid` :** décalage constant prolongé jusqu'à `LOW_POINT_MAX_SINGLE_WRIST_S = 0.25 s` à partir de l'ancre, puis `NaN` au-delà ;
+  - **aucune ancre `both_valid` :** conservation du poignet présent sans plafond (aucune marche d'offset).
+- **Coupure des ponts aveugles (`G seul <-> D seul`) :** lorsqu'une plage mono-poignet touche directement l'autre poignet seul sans image commune `both_valid`, les deux images frontières sont mises à `NaN` pour couper le segment Savitzky-Golay et empêcher le lissage à travers la marche.
+- **Constantes dédiées dans `config.py` :**
+  - `LOW_POINT_SAVGOL_WINDOW_S = 0.10` (~10–15 % d'un tour ; fixe aussi la marge minimale d'une demi-fenêtre `0,05 s` au bord d'un trou `NaN` pour éviter `mode="interp"`).
+  - `LOW_POINT_MIN_PROMINENCE_TIBIA = 0.15` (constante distincte de `SUPPORT_LOW_THRESHOLD_TIBIA`, placée entre le bruit `0,06` sur Hindelang et `0,22` sur `reference-01` ; à revoir en T09).
+  - `LOW_POINT_MIN_DISTANCE_S = 0.35` (suppression non-maximale gloutonne globale en secondes par proéminence décroissante, départage des égalités exactes par image la plus précoce).
+  - `LOW_POINT_OFFSET_ANCHOR_S = 0.02` (fenêtre d'ancre `both_valid`, minimum 1 image à basse cadence).
+  - `LOW_POINT_MAX_SINGLE_WRIST_S = 0.25` (extrapolation depuis une ancre unique : un plafond à `0,10 s` tronquait le flanc gauche de `982` et `1215` — proéminence chutant de `0,22` à `0,011` et de `0,34` à `0,136` — alors que `0,25 s` préserve les 4 points bas des tours).
+  - `LOW_POINT_MAX_OFFSET_DRIFT_TIBIA = 0.10` (seuil provisoire ; limite la demi-rampe ajoutée au signal moyen à `<= 0,05 tibia`, laissant `0,10 tibia` de marge face au bruit de `0,06–0,07 tibia`).
+- **Zones illisibles (`unreadable_intervals`, CA5) :** regroupent les trous initiaux des deux poignets, les segments finis plus courts que la fenêtre Savitzky-Golay (restés `NaN`), les plages encadrées rejetées pour dérive `> 0,10 tibia`, la partie au-delà de `0,25 s` sur ancre unique, les coupures de ponts aveugles et le cas dégénéré d'une vidéo d'une seule image (`[0, 0]`).
+- **Traçabilité R1 et source :** `has_interpolated_window` est vrai si au moins un poignet fini utilisé dans `[frame - half_win, frame + half_win]` **ou** une image d'ancre `both_valid` utilisée pour reconstruire une plage présente dans la fenêtre est interpolé ; `wrist_source` vaut `"both"` si les deux poignets sont fiables sur toute la fenêtre, `"single"` sinon.
+- **Résultats du rejeu (`5df4766`) et hypothèse H11 :**
+  - `reference-01` : `982, 1215, 1413, 1592` (`0` faux positif ; les artefacts de bascule `382`, `798` et `425` avant le lancer sont éliminés) ; incertitude propre MediaPipe sur extremum plat documentée à `± 2–3 images` (`~10 ms` à 240 i/s, cas `1413`).
+  - `Hindelang` : `659, 1048` (avant les tours, `has_interpolated_window=True`), `0` point bas dans les 3 tours (`1338–1973`) avec trous tracés en CA5.
+  - Renvoi à **H11** dans `docs/hypotheses-metier.md` (statut « à valider », critique : porte le point bas d'entrée `982` mesuré en `single`, question n° 5 à l'entraîneuse sur le mouvement séparé des mains avant les moulinets).
