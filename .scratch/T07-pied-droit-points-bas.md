@@ -230,7 +230,8 @@
     - Ablation Hindelang (pointe D masquée 30 images au milieu de chaque appui) : 3 phases
       recollées au lieu de 6 demi-phases, `has_internal_gap = True`, mêmes 6 instants, 3 zones
       illisibles (le masque reste loin des fenêtres Savitzky-Golay des flancs).
-      #### Contrôle après implémentation (correctif 2)
+
+#### Contrôle après implémentation (correctif 2)
 
 - **Tests :** `make check` vert (`ruff`, `mypy`, 140 tests API dont 42 dans `test_events.py`, 2 tests front).
 - **`reference-01` :**
@@ -239,3 +240,19 @@
   - `has_internal_gap = True` sur les 3 phases ; les 4 `unreadable_intervals` (CA5) sont conservés.
 - **Hindelang sans masque :** 6 instants strictement inchangés (`1479/1554`, `1669/1736`, `1815/1880`), `has_internal_gap = False` × 3, aucune zone illisible.
 - **Ablation Hindelang (pointe D masquée 30 images / 125 ms au milieu de chaque appui) :** 3 phases recollées avec les 6 mêmes instants exacts (`1479/1554`, `1669/1736`, `1815/1880`), `has_internal_gap = True` × 3, 3 zones illisibles CA5 conservées (contre 5 morceaux et perte du lever `1669` sur `HEAD`).
+
+#### Suites pour T09 (relectures du correctif 2, 2026-12-09)
+
+- **Docstring de `_heel_proves_continuity` :** préciser que la vérification par sous-trou
+  (absence de NaN et preuve positive > `heel_ground_threshold` sur chaque sous-trou illisible)
+  est assurée par l'appelant (`_merge_non_ground_gaps`), tandis que `_heel_proves_continuity`
+  contrôle l'absence de NaN et la présence d'au moins une valeur > `heel_ground_threshold` sur
+  l'écart passé en argument.
+- **Trou de la pointe juste après le lever (lever tronqué à `None`) :** ajouter un test dédié.
+  Avec `post_gap_max` étendu jusqu'au segment suivant, la fusion est désormais refusée et le
+  lever laissé à `None` dès que le talon redescend sous 0,30 puis remonte vers le tour suivant.
+- **Points déjà reportés :** convention N − 1 / N + 1 intervalles ; signalement R1 si le talon
+  ponté a été interpolé ; seuil talon 0,30 tibia ; question à l'entraîneuse sur le décollement
+  du talon droit pendant le pivot en double appui.
+- **Limite physique :** un contact au sol masqué à la fois sur la pointe et sur le talon reste
+  indétectable.
