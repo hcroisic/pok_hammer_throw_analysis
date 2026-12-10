@@ -9,6 +9,7 @@ from hammer.pipeline.events import (
     LowPointDetectionResult,
     SingleSupportPhase,
     SupportDetectionResult,
+    TurnDetectionResult,
     UnreadableInterval,
     _estimate_pre_liftoff_level,
     detect_hand_low_points,
@@ -2543,3 +2544,95 @@ def test_detect_turns_ignores_trailing_empty_cycle_and_chained_recovery_steps() 
     )
     assert len(res_two_recovery.turns) == 2
     assert res_two_recovery.turns[1].double_support_s is None
+
+
+# --- T07d : spécification de la décision unique « est-ce un tour ? » -------------------------
+# Tests rouges écrits avant la refonte (fiche .scratch/T07d-decision-unique-tour.md). Scénarios
+# synthétiques à 240 i/s, appuis de 80 images, cadence nominale de 192 images (0,80 s) entre
+# levers. `strict=True` : un test qui passe fait échouer la suite, le marqueur est alors à retirer ;
+# `raises=AssertionError` : seule une assertion fausse compte comme échec attendu.
+_T07D_XFAIL = pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,  # un plantage pendant la refonte doit rester rouge, pas « xfail »
+    reason="T07d : décision unique « est-ce un tour ? » par chaînage rythmique des appuis",
+)
+
+
+def _t07d_phase(liftoff: int, length: int = 80) -> SingleSupportPhase:
+    """Appui simple synthétique de `length` images à partir du lever `liftoff`."""
+    return _make_support_phase(liftoff, liftoff + length, liftoff + length // 2)
+
+
+def _t07d_turns(
+    phases: list[SingleSupportPhase], low_point_frames: list[int], n_frames: int
+) -> TurnDetectionResult:
+    positions, timestamps, interpolated = _make_standing_sequence(n_frames, fps=240.0)
+    return detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(
+            low_points=[_make_low_point(f) for f in low_point_frames], unreadable_intervals=[]
+        ),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+
+def _t07d_supports(result: TurnDetectionResult) -> list[SingleSupportPhase | None]:
+    return [t.support_phase for t in result.turns]
+
+
+@_T07D_XFAIL
+def test_t07d_a1_missed_support_after_first_low_point_keeps_preceding_chain() -> None:
+    """A1 : levers 160/352/(544 raté)/736 au rythme de 192 img, points bas 508/700/892 ->
+    4 tours, l'appui raté devenant un tour vide signalé (aujourd'hui : 1 tour)."""
+    phases = [_t07d_phase(160), _t07d_phase(352), _t07d_phase(736)]
+
+    result = _t07d_turns(phases, [508, 700, 892], 1000)
+
+    assert _t07d_supports(result) == [phases[0], phases[1], None, phases[2]]
+    assert result.turns[2].low_confidence
+
+
+@_T07D_XFAIL
+@pytest.mark.parametrize("low_point_frames", [[100], [100, 292]], ids=["lp100", "lp100_292"])
+def test_t07d_a2_n1_short_step_off_rhythm_is_not_a_turn(low_point_frames: list[int]) -> None:
+    """A2 (C d'origine) et N1 : levers 160/352 au rythme de 192 img, puis un pas court
+    (40 img) 268 img (1,40 × la cadence) après le dernier lever -> 2 tours, sans `t_double`
+    vers ce pas ; ajouter le point bas 292 ne doit rien changer (aujourd'hui : 3 tours, puis 1)."""
+    phases = [_t07d_phase(160), _t07d_phase(352), _t07d_phase(620, length=40)]
+
+    result = _t07d_turns(phases, low_point_frames, 800)
+
+    assert _t07d_supports(result) == [phases[0], phases[1]]
+    assert result.turns[1].double_support_s is None
+
+
+@_T07D_XFAIL
+def test_t07d_n1_missed_closing_low_point_keeps_last_turn_in_rhythm() -> None:
+    """N1 : moulinets (100, 340), entrée 600, points bas 792/984/1176(/1368), levers
+    660/852/1044/1236 -> 4 tours avec ou sans le point bas de clôture 1368 ; sans lui, le dernier
+    tour garde son appui et `end_low_point = None` (aujourd'hui : 3 tours)."""
+    phases = [_t07d_phase(f) for f in (660, 852, 1044, 1236)]
+    with_closure = _t07d_turns(phases, [100, 340, 600, 792, 984, 1176, 1368], 1500)
+    without_closure = _t07d_turns(phases, [100, 340, 600, 792, 984, 1176], 1500)
+
+    assert _t07d_supports(with_closure) == phases
+    assert _t07d_supports(without_closure) == phases
+    assert without_closure.turns[-1].end_low_point is None
+
+
+@_T07D_XFAIL
+def test_t07d_a3_adding_closing_low_point_never_removes_turns() -> None:
+    """A3 (monotonie) : points bas tous les 192 img, levers 160/736/928 (deux appuis ratés de
+    suite en plein lancer). Ajouter le point bas de clôture 1060 ne doit retirer aucun appui des
+    tours (aujourd'hui : 4 tours sans lui, 2 avec, l'appui 160 étant perdu). Le nombre exact de
+    tours vides à inférer sur un trou de 3 × la cadence reste à trancher (fiche T07d)."""
+    phases = [_t07d_phase(160), _t07d_phase(736), _t07d_phase(928)]
+    without_closure = _t07d_turns(phases, [100 + 192 * i for i in range(5)], 1200)
+    with_closure = _t07d_turns(phases, [100 + 192 * i for i in range(6)], 1200)
+
+    kept_without = [p for p in _t07d_supports(without_closure) if p is not None]
+    kept_with = [p for p in _t07d_supports(with_closure) if p is not None]
+    assert kept_with == kept_without
+    assert len(with_closure.turns) >= len(without_closure.turns)
