@@ -1,0 +1,105 @@
+# T07f — Vitesse des mains (§6.3) et rayon de giration (§6.4)
+- Mode : APPRENDRE (nouveau module `apps/api/src/hammer/pipeline/metrics.py`, prévu dans
+  `apps/api/AGENTS.md` ; code écrit par l'étudiant, skill `tuteur`). Tests de spécification
+  écrits d'abord, sur trajectoires synthétiques à réponse connue, jamais sur vraie vidéo.
+- Départ : chaîne T04 → T06b (positions monde en mètres, centrées sur le milieu des hanches,
+  masque `interpolated`) ; tours de T07c (`TurnMetrics.start_low_point` / `end_low_point`).
+  Décision d'exclusion de T09 (2026-12-11), inscrite dans `docs/cadrage.md` §6.3 et §6.4.
+- Action : par tour k, calculer à partir de Pₘ(t) (milieu des poignets 15 et 16) :
+  - **vitesse** v(t) = ‖dPₘ/dt‖ par Savitzky-Golay (fenêtre ≈ 0,1 s, ordre 3, §5 étape 5) ;
+    synthèse : **v_max,k** et son instant ;
+  - **rayon** R_bras(t) = ‖Pₘ(t) − ½(P₁₁ + P₁₂)(t)‖ ; synthèse : **moyenne par tour**, **plus
+    forte perte** (cm) et son instant ;
+  - un drapeau R3 par métrique (taux d'images fiables < 80 %).
+- Résultat attendu : CA8 vert (cercle de 0,60 m à 2 tr/s, 120 i/s → 7,54 m/s à ± 1 %) ; rayon
+  constant retrouvé à ± 1 cm (§2, « Exactitude des calculs ») ; images exclues jamais utilisées ;
+  résultats identiques en secondes à 120 et 240 i/s (R8).
+- Vérification : `make test-one F=apps/api/tests/pipeline/test_metrics.py`, `make check`, puis un
+  rejeu des trois vidéos (ordre de grandeur attendu : ~ 9 m/s pour les mains, §6.3), relecture
+  `code-reviewer`.
+- Hors périmètre : vitesse de la boule (options C2, C3) ; R_marteau = R_bras + L (affichage
+  seulement, plus tard) ; X-factor (§6.5) ; seuil d'alerte de perte de rayon (avec
+  l'entraîneuse).
+- Ordre : **indépendant de T07d** si les fonctions reçoivent les bornes de tour (instants ou
+  numéros d'image) en entrée au lieu d'appeler `detect_turns`. À faire après T07e, avant ou en
+  parallèle de T07d.
+
+## Règle d'exclusion (décision du 2026-12-11)
+
+- Les images où un poignet est interpolé (`interpolated[:, 15] | interpolated[:, 16]`) sont
+  mises à **NaN** dans Pₘ avant le filtre, comme les trous de plus de 100 ms (R2, CA5).
+- La détection des événements garde, elle, les trous interpolés jusqu'à 100 ms (R2).
+- Raison (T09) : sur un trou de 100 ms, un poignet interpolé s'écarte au plus de 6,6 cm de sa
+  position (médiane), donc Pₘ d'environ 3,3 cm. 2 cm sont tenus jusqu'à ~ 30 ms pour le poignet,
+  ~ 60 ms pour Pₘ. Le plafond porte sur le poignet (choix le plus strict, décision du
+  2026-12-11).
+
+## Questions à trancher avant le premier test
+
+1. **Q1 — Pₘ reconstruit depuis un seul poignet.** R1 le compte comme interpolé : **lu avec la
+   règle d'exclusion, le cadrage l'exclut donc déjà** (option a). Les options b et c demandent
+   de modifier R1 ou §6.3.
+
+   Mesure T09 (`t09_analyses.py reconstruction`, voisins à moins de 50 ms écartés comme pour un
+   vrai trou de plus de 100 ms) : erreur par image sur Pₘ de 3 à 11 cm en médiane avec l'écart
+   moyen de la fenêtre des tours, 4 à 6 cm avec un écart moyen local. Jamais sous 2 cm.
+
+   Options :
+   - (a) l'exclure, comme un point interpolé (cadrage actuel). Il ne reste que les images où les
+     deux poignets sont vus : 24 à 42 % des images des tours. v_max sera souvent « faible
+     confiance » ou absent ;
+   - (b) le garder, signalé `interpolated` (R1) et compté comme non fiable pour R3, en acceptant
+     3 à 11 cm d'erreur. Même ainsi, un poignet au moins n'est fiable que sur 77 à 82 % des images
+     des tours : v_max reste autour de la limite de R3 ;
+   - (c) calculer la vitesse sur **un poignet** plutôt que sur Pₘ quand l'autre manque. Le poignet
+     tourne autour de Pₘ à distance d/2, avec d de 17 à 23 cm mesuré. L'écart de vitesse vaut au
+     plus ω × d/2 : de 1,3 à 1,8 m/s à 2,5 tr/s, soit 14 à 19 % de 9,4 m/s. C'est un majorant :
+     l'écart est exact si d est radial, beaucoup plus petit s'il est tangentiel.
+
+   C'est le cœur de l'alerte « Pₘ sur un seul poignet » du go conditionnel : à trancher en
+   premier, avec ces chiffres.
+2. **Q2 — Épaules interpolées** (R_bras) : sous 2 cm jusqu'à ~ 55 ms seulement (T09). Les exclure
+   comme les poignets, ou les garder ?
+3. **Q3 — « Perte de rayon »** : baisse par rapport à quoi ? Au maximum courant du tour, à la
+   moyenne du tour, ou au début du tour ? Quelle durée minimale pour que ce ne soit pas du bruit
+   (MediaPipe : ~ 1–2 cm d'une image à l'autre) ?
+4. **Q4 — Segments trop courts** : après exclusion, un segment plus court que la fenêtre du
+   filtre (≈ 0,1 s) ne donne pas de vitesse. NaN, comme T07a ? Le compter comme non fiable pour
+   R3 ?
+5. **Q5 — Tours ouverts** (borne `None`, ex. dernier tour sans point bas de clôture) : métriques
+   sur la partie connue (signalée), ou aucune ?
+6. **Q6 — Fenêtre et R8** : 0,1 s vaut 12 images à 120 i/s et 24 à 240 i/s. La fenêtre est-elle
+   exprimée en secondes partout, y compris dans ses planchers ? Le test « Vitesse R8 » le
+   vérifie.
+7. **Q7 — CA4.** CA4 demande que 6 images interpolées du poignet soient « hachurées sur la
+   courbe ». Avec la règle d'exclusion, les courbes de vitesse et de rayon sont **interrompues**
+   sur ces images. Quelle courbe CA4 vise-t-il ? Faut-il réécrire CA4 (interruption plus marquage
+   `interpolated: true` dans les séries), ou ajouter une courbe de position du poignet ? À décider
+   avant la recette (tâche 14).
+
+## Tests de spécification (à écrire d'abord, `tests/pipeline/test_metrics.py`)
+
+| Test | Entrée synthétique | Attendu |
+|---|---|---|
+| CA8 | les deux poignets confondus (ou un seul point) sur un cercle de 0,60 m à 2 tr/s, 120 i/s, plan incliné de 35° (§5) | v = 2π × 0,60 × 2 = 7,54 m/s à ± 1 % sur le tour, hors bords |
+| Vitesse R8 | même cercle à 2,5 tr/s (AGENTS.md), à 120 et 240 i/s | 9,42 m/s à ± 1 % aux deux cadences |
+| Exclusion | cercle, un poignet marqué interpolé sur 20 images | ces images en NaN ; v_max ne les utilise pas ; segments trop courts qui en résultent : selon Q4 |
+| R3 | 25 % des images du tour exclues | drapeau « faible confiance » levé ; 15 % → baissé |
+| Rayon constant | épaules fixes, Pₘ sur un cercle de 0,60 m **centré sur le milieu des épaules** | R_bras moyen = 0,60 m à ± 1 cm |
+| Perte de rayon | rayon qui descend de 5 cm pendant 0,1 s à t connu | perte = 5 cm à ± 1 cm, instant à ± 1 image (selon Q3) |
+| Bruit | cercle + bruit gaussien de 1 cm par axe, 240 i/s, graine fixée | erreur RMS de vitesse ≲ 0,2 m/s, hors bords (§5 : 0,17 m/s simulé) |
+| Q1 | selon l'option retenue | à écrire après la décision |
+
+Les tests utilisent `pytest.approx` avec la tolérance du cadrage écrite en clair, et des
+trajectoires construites en secondes.
+
+## Non-régression
+
+- Tests T04 → T07c et T07e verts ; `make check`.
+- Rejeu des trois vidéos : recopier ici v_max,k, R_bras moyen et la plus forte perte par tour,
+  avec leurs drapeaux R3. Contrôle de vraisemblance : v_max croissante d'un tour à l'autre (§6.3,
+  à confirmer, pas une règle du code).
+
+## Décisions
+
+- (à remplir pendant la tâche)

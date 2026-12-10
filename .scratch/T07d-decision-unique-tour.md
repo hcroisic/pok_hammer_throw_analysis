@@ -30,6 +30,16 @@
 - Hors périmètre : T07a (détection des appuis) et T07b (points bas) ; calibration des seuils
   (T09) ; vitesse des mains et rayon.
 
+## Liens avec T07e et T07f (2026-12-11)
+
+- **T07e passe avant** : sa partie B ajoute un drapeau R3 dans `detect_turns` et le teste. La
+  refonte doit garder ce test vert.
+- Indice de conception : séparer la **décision** (quelles phases sont des tours, avec quelles
+  bornes) du **calcul** des métriques et des drapeaux. La refonte touche alors la première partie
+  sans réécrire la seconde, et T07f (vitesse, rayon) n'a besoin que des bornes des tours.
+- Le rejeu des vraies vidéos à 120 i/s (`--decimate 2`) dépend de T07e (partie A) : avant
+  T07e, le tour 1 de la validation y perd sa pose quelle que soit la décision de T07d.
+
 ## Scénarios de spécification
 
 240 i/s, appuis de 80 images, cadence nominale de 192 images (0,80 s) entre levers, sauf mention.
