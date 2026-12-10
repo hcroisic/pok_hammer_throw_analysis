@@ -2,9 +2,16 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from hammer.pipeline.events import _estimate_pre_liftoff_level, detect_single_support_phases
+from hammer.pipeline.events import (
+    UnreadableInterval,
+    _estimate_pre_liftoff_level,
+    detect_hand_low_points,
+    detect_single_support_phases,
+)
 
 # Indices MediaPipe Pose utilisés par T07a
+LEFT_WRIST = 15
+RIGHT_WRIST = 16
 LEFT_KNEE = 25
 RIGHT_KNEE = 26
 LEFT_ANKLE = 27
@@ -1055,6 +1062,7 @@ def test_detect_single_support_rejects_toe_gap_when_heel_stays_in_ground_zone_th
     assert len(result.phases) == 2
     assert all(p.has_internal_gap is False for p in result.phases)
 
+
 @pytest.mark.parametrize(
     ("mask_start", "mask_end"),
     [
@@ -1123,3 +1131,565 @@ def test_detect_single_support_catches_heel_rebound_into_next_segment() -> None:
 
     assert len(result.phases) == 2
     assert all(p.has_internal_gap is False for p in result.phases)
+
+
+def _add_wrist_low_bump(
+    positions: NDArray[np.float64],
+    center: int,
+    half_width: int,
+    depth_px: float,
+    *,
+    image_height: int = 320,
+    wrists: tuple[int, ...] = (LEFT_WRIST, RIGHT_WRIST),
+) -> None:
+    """Abaisse les poignets (+y en coordonnées image) selon une demi-sinusoïde centrée en
+    `center` : posée sur une ligne de base plate, sa proéminence vaut `depth_px / tibia_px`."""
+    start = center - half_width
+    end = center + half_width
+    indices = np.arange(start, end + 1)
+    profile = np.sin(np.pi * (indices - start) / (end - start))
+    delta_y = (depth_px / image_height) * profile
+    for lm in wrists:
+        positions[indices, lm, 1] += delta_y
+
+
+def test_detect_hand_low_points_interior_peak() -> None:
+    """Point bas intérieur propre : daté à ± 1 image, source 'both', R1 False, aucun trou."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    _add_wrist_low_bump(positions, center=120, half_width=40, depth_px=30.0)
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.unreadable_intervals == []
+    assert len(result.low_points) == 1
+    lp = result.low_points[0]
+    assert abs(lp.frame - 120) <= 1
+    assert lp.time_s == pytest.approx(timestamps[lp.frame])
+    assert lp.prominence_tibia == pytest.approx(0.60, abs=0.05)
+    assert lp.wrist_source == "both"
+    assert lp.has_interpolated_window is False
+
+
+def test_detect_hand_low_points_rejects_peak_near_nan_gap_and_traces_ca5() -> None:
+    """Bosse étroite (proéminence ~0,27 > 0,15 dans le segment) à 7 images d'un trou NaN
+    (< demi-fenêtre 12 img) : seule la marge d'une demi-fenêtre la rejette (CA5)."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    _add_wrist_low_bump(positions, center=120, half_width=10, depth_px=25.0)
+    positions[128:160, [LEFT_WRIST, RIGHT_WRIST], :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.low_points == []
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 127
+    assert result.unreadable_intervals[0].end_frame == 160
+
+
+def test_detect_hand_low_points_rejects_peak_at_video_edge_by_margin() -> None:
+    """Verrouille la marge d'une demi-fenêtre (12 img) au bord de la vidéo : un pic à l'image 6
+    (où les deux poignets sont valides) ne doit être rejeté que par la marge."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        200, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    # Pic en 6 (< half_win=12), descente jusqu'à 25 (proéminence ~0,30 tibia)
+    indices = np.arange(0, 26)
+    profile = np.sin(np.pi * (indices + 6) / 31.0)
+    for lm in (LEFT_WRIST, RIGHT_WRIST):
+        positions[indices, lm, 1] += (15.0 / image_size[1]) * profile
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.low_points == []
+
+
+def test_detect_hand_low_points_filters_by_prominence() -> None:
+    """Proéminence 0,10 tibia (5 px) rejetée, 0,20 tibia (10 px) retenue (écart 0,80 s)."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        450, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    _add_wrist_low_bump(positions, center=100, half_width=35, depth_px=5.0)
+    _add_wrist_low_bump(positions, center=292, half_width=35, depth_px=10.0)
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    assert abs(result.low_points[0].frame - 292) <= 1
+
+
+def test_detect_hand_low_points_enforces_min_distance_between_prominent_peaks() -> None:
+    """Deux pics tous deux proéminents (0,40 et 0,70 tibia) séparés de 0,20 s (< 0,35 s) :
+    seul le plus proéminent est conservé."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        350, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    _add_wrist_low_bump(positions, center=120, half_width=24, depth_px=20.0)
+    _add_wrist_low_bump(positions, center=168, half_width=24, depth_px=35.0)
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    assert abs(result.low_points[0].frame - 168) <= 1
+
+
+def test_detect_hand_low_points_keeps_prominent_peak_under_rising_baseline() -> None:
+    """Justesse (point 1) : si la ligne de base monte (+0,80 tibia) et crée un pic plus haut
+    en y mais moins proéminent à < 0,35 s du vrai point bas (120), celui-ci n'est pas écrasé."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        360, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    _add_wrist_low_bump(positions, center=120, half_width=25, depth_px=30.0)
+
+    # Rapprochement de l'athlète : la ligne de base monte de +40 px (+0,80 tibia > 0,60)
+    # et forme un micro-sommet en 195 (0,31 s après 120) de proéminence 0,06 tibia (< 0,15).
+    baseline_px = np.zeros(360, dtype=np.float64)
+    baseline_px[150:196] = np.linspace(0.0, 40.0, 46)
+    baseline_px[196:211] = np.linspace(40.0, 37.0, 15)
+    baseline_px[211:] = 37.0
+    for lm in (LEFT_WRIST, RIGHT_WRIST):
+        positions[:, lm, 1] += baseline_px / image_size[1]
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    assert abs(result.low_points[0].frame - 120) <= 1
+
+
+def test_detect_hand_low_points_breaks_min_distance_tie_by_prominence_not_y_height() -> None:
+    """Justesse (point 1) : entre deux pics > 0,15 tibia séparés de 0,31 s (< 0,35 s),
+    celui de plus forte proéminence (0,60 en 120) bat celui de plus grand y (0,18 en 195)."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    positions, timestamps, interpolated = _make_standing_sequence(
+        360, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    _add_wrist_low_bump(positions, center=120, half_width=25, depth_px=30.0)
+
+    # Montée de ligne de base (+35 px) + creux suffisant pour une proéminence de 0,18 tibia en 195
+    baseline_px = np.zeros(360, dtype=np.float64)
+    baseline_px[150:196] = np.linspace(0.0, 40.0, 46)
+    baseline_px[196:215] = np.linspace(40.0, 30.0, 19)
+    baseline_px[215:] = 30.0
+    for lm in (LEFT_WRIST, RIGHT_WRIST):
+        positions[:, lm, 1] += baseline_px / image_size[1]
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    assert abs(result.low_points[0].frame - 120) <= 1
+
+
+def test_detect_hand_low_points_flags_interpolated_wrist_inside_smoothing_window() -> None:
+    """R1 : vrai si un poignet utilisé dans la fenêtre est interpolé (hors sommet) ;
+    faux si l'interpolation est hors fenêtre ou portée par un poignet NaN non utilisé."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        480, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    _add_wrist_low_bump(positions, center=120, half_width=35, depth_px=30.0)
+    _add_wrist_low_bump(positions, center=320, half_width=35, depth_px=30.0)
+
+    # Pic 1 (120) : poignet gauche interpolé à 114 (dans [108, 132], mais != 120) -> True
+    interpolated[114, LEFT_WRIST] = True
+    # Hors fenêtre des deux pics -> ne doit pas contaminer le pic 2
+    interpolated[220, LEFT_WRIST] = True
+    # Dans la fenêtre du pic 2 (315 in [308, 332]), mais poignet droit NaN (non utilisé) -> False
+    positions[315, RIGHT_WRIST, :] = np.nan
+    interpolated[315, RIGHT_WRIST] = True
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 2
+    assert result.low_points[0].has_interpolated_window is True
+    assert result.low_points[1].has_interpolated_window is False
+
+
+def test_detect_hand_low_points_records_wrist_source_per_peak() -> None:
+    """Source : 'both' seulement si les deux poignets sont fiables sur toute la fenêtre
+    (même si les deux sont présents à l'image exacte du sommet)."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        450, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    _add_wrist_low_bump(positions, center=100, half_width=35, depth_px=30.0)
+    _add_wrist_low_bump(positions, center=300, half_width=35, depth_px=30.0)
+    # Au sommet 300, les deux poignets sont fiables, mais le droit manque en 290..293 (< 12 img)
+    positions[290:294, RIGHT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 2
+    assert [lp.wrist_source for lp in result.low_points] == ["both", "single"]
+
+
+def test_detect_hand_low_points_is_consistent_across_framerates() -> None:
+    """R8 : 120 i/s vs 240 i/s avec écart 0,45 s (54 img à 120 i/s < 84) et trou à 0,075 s
+    (9 img à 120 i/s < 12) : interdit tout codage en dur en nombre d'images."""
+    image_size = (432, 320)
+    pos_240, ts_240, interp_240 = _make_standing_sequence(
+        600, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    _add_wrist_low_bump(pos_240, center=120, half_width=20, depth_px=20.0)
+    _add_wrist_low_bump(pos_240, center=228, half_width=20, depth_px=30.0)
+    _add_wrist_low_bump(pos_240, center=384, half_width=20, depth_px=25.0)
+    pos_240[402:440, [LEFT_WRIST, RIGHT_WRIST], :] = np.nan
+
+    pos_120, ts_120, interp_120 = _make_standing_sequence(
+        300, fps=120.0, image_size=image_size, tibia_px=50.0
+    )
+    _add_wrist_low_bump(pos_120, center=60, half_width=10, depth_px=20.0)
+    _add_wrist_low_bump(pos_120, center=114, half_width=10, depth_px=30.0)
+    _add_wrist_low_bump(pos_120, center=192, half_width=10, depth_px=25.0)
+    pos_120[201:220, [LEFT_WRIST, RIGHT_WRIST], :] = np.nan
+
+    res_240 = detect_hand_low_points(pos_240, ts_240, interp_240, image_size)
+    res_120 = detect_hand_low_points(pos_120, ts_120, interp_120, image_size)
+
+    assert len(res_240.low_points) == 3
+    assert len(res_120.low_points) == 3
+    for lp_120, lp_240 in zip(res_120.low_points, res_240.low_points, strict=True):
+        assert lp_120.time_s == pytest.approx(lp_240.time_s, abs=0.015)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected_match"),
+    [
+        ({"savgol_window_s": 0.0}, "savgol_window_s"),
+        ({"savgol_window_s": float("nan")}, "savgol_window_s"),
+        ({"min_prominence_tibia": 0.0}, "min_prominence_tibia"),
+        ({"min_prominence_tibia": float("nan")}, "min_prominence_tibia"),
+        ({"min_distance_s": -0.1}, "min_distance_s"),
+        ({"min_distance_s": float("nan")}, "min_distance_s"),
+    ],
+)
+def test_detect_hand_low_points_rejects_invalid_and_nan_parameters(
+    kwargs: dict[str, float],
+    expected_match: str,
+) -> None:
+    """Les paramètres non positifs ou NaN lèvent ValueError."""
+    positions, timestamps, interpolated = _make_standing_sequence(20)
+    with pytest.raises(ValueError, match=expected_match):
+        detect_hand_low_points(positions, timestamps, interpolated, (432, 320), **kwargs)
+
+
+def test_detect_hand_low_points_rejects_two_to_one_wrist_switch_without_motion() -> None:
+    """Faux positif 382 : une bascule 2 -> 1 poignet avec écart D - G = 0,40 tibia (20 px)
+    sur des poignets immobiles ne doit créer aucun point bas."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    # Poignets immobiles écartés de 0,40 tibia (20 px) ; le gauche disparaît à l'image 120
+    positions[:, LEFT_WRIST, 1] = 150.0 / image_size[1]
+    positions[:, RIGHT_WRIST, 1] = 170.0 / image_size[1]
+    positions[120:, LEFT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.low_points == []
+
+
+def test_detect_hand_low_points_applies_margin_before_min_distance() -> None:
+    """Protège l'ordre marge -> écart minimal : un pic plus proéminent mais collé à un trou
+    (< demi-fenêtre) est rejeté avant de pouvoir éliminer un vrai pic intérieur voisin."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    positions[80:111, [LEFT_WRIST, RIGHT_WRIST], :] = np.nan
+    # Pic en 118 (7 img du bord < 12, proéminence ~0,45) + vrai pic en 165 (0,20 s < 0,35 s)
+    _add_wrist_low_bump(positions, center=118, half_width=8, depth_px=35.0)
+    _add_wrist_low_bump(positions, center=165, half_width=20, depth_px=15.0)
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    assert abs(result.low_points[0].frame - 165) <= 1
+
+
+def test_detect_hand_low_points_enforces_min_distance_across_nan_gap() -> None:
+    """L'écart minimal de 0,35 s s'applique globalement, même si un trou NaN sépare deux pics."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        320, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    # Pics en 110 (0,30 tibia) et 175 (0,60 tibia), séparés de 65 img (0,27 s < 0,35 s) par un trou
+    _add_wrist_low_bump(positions, center=110, half_width=15, depth_px=15.0)
+    positions[135:149, [LEFT_WRIST, RIGHT_WRIST], :] = np.nan
+    _add_wrist_low_bump(positions, center=175, half_width=15, depth_px=30.0)
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    assert abs(result.low_points[0].frame - 175) <= 1
+
+
+def test_detect_hand_low_points_offset_compensation_preserves_trough_before_peak() -> None:
+    """Isole la compensation d'offset : un vrai pic de 0,40 tibia (20 px) centré en 140
+    pendant une perte de poignet (130..149, écart D - G = 0,40 tibia) devient un creux entre
+    129 et 150 si l'on retire la compensation d'offset."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    # Poignet gauche 20 px (0,40 tibia) plus bas en image que le droit
+    positions[:, LEFT_WRIST, 1] = 170.0 / image_size[1]
+    positions[:, RIGHT_WRIST, 1] = 150.0 / image_size[1]
+    _add_wrist_low_bump(positions, center=140, half_width=35, depth_px=20.0)
+
+    # Gauche absent sur 130..149 (20 img <= 24) : sans compensation (+10 px), le sommet à 140
+    # (170 px) passe sous 129 et 150 (177,6 px) et disparaît.
+    positions[130:150, LEFT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    assert abs(result.low_points[0].frame - 140) <= 1
+    assert result.low_points[0].wrist_source == "single"
+
+
+def test_detect_hand_low_points_cuts_blind_switch_between_single_wrists() -> None:
+    """Constat 2 (pont aveugle) : bascule directe G seul -> D seul sans image commune `both_valid`
+    coupe le segment (0 point bas et intervalle illisible CA5 autour de la coupure)."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    positions[:, LEFT_WRIST, 1] = 140.0 / image_size[1]
+    positions[:, RIGHT_WRIST, 1] = 165.0 / image_size[1]
+    # G seul sur 0..119, puis D seul sur 120..299 (aucune image avec les deux poignets)
+    positions[120:, LEFT_WRIST, :] = np.nan
+    positions[:120, RIGHT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.low_points == []
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 118
+    assert result.unreadable_intervals[0].end_frame == 121
+
+
+def test_detect_hand_low_points_rejects_excessive_offset_drift_even_on_short_run() -> None:
+    """Constat 1 / cas 425 : une plage mono-poignet courte (16 img <= 24) mais avec dérive
+    d'offset de 0,50 tibia (> 0,10) sur un poignet plat est rejetée en illisible (CA5)."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    # Poignet droit plat à 170 px ; gauche à 157,5 px avant 130 (-0,25 tibia) et à 182,5 px
+    # après 145 (+0,25 tibia) -> dérive de 0,50 tibia sur 16 images (0,067 s < 0,10 s).
+    positions[:, RIGHT_WRIST, 1] = 170.0 / image_size[1]
+    positions[:130, LEFT_WRIST, 1] = 157.5 / image_size[1]
+    positions[146:, LEFT_WRIST, 1] = 182.5 / image_size[1]
+    positions[130:146, LEFT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.low_points == []
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 129
+    assert result.unreadable_intervals[0].end_frame == 146
+
+
+def test_detect_hand_low_points_preserves_peak_across_wrist_relay() -> None:
+    """Relais G <-> D autour du sommet (cosinus de période 0,9 s, proéminence 0,25 tibia) :
+    chaque segment mono-poignet reste <= 0,10 s (24 img) de son ancre commune `both_valid`."""
+    image_size = (432, 320)
+    tibia_px = 50.0
+    n_frames = 360
+    positions, timestamps, interpolated = _make_standing_sequence(
+        n_frames, fps=240.0, image_size=image_size, tibia_px=tibia_px
+    )
+    t_idx = np.arange(n_frames, dtype=np.float64)
+    wave_px = 6.25 * np.cos(2.0 * np.pi * (t_idx - 180.0) / 216.0)
+    for lm in (LEFT_WRIST, RIGHT_WRIST):
+        positions[:, lm, 1] = (160.0 + wave_px) / image_size[1]
+
+    # D absent sur 166..180 (15 img <= 24),
+    # ancre commune `both_valid` sur 181..185 (5 img = 0,02 s),
+    # puis G absent sur 186..195 (10 img <= 24).
+    positions[166:181, RIGHT_WRIST, :] = np.nan
+    positions[186:196, LEFT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    lp = result.low_points[0]
+    assert abs(lp.frame - 180) <= 2
+    assert lp.wrist_source == "single"
+
+
+def test_detect_hand_low_points_propagates_r1_from_offset_anchor_outside_window() -> None:
+    """Constat 5 (R1) : une ancre d'offset interpolée hors de la fenêtre de lissage ±12 img
+    propage has_interpolated_window = True à toute la plage reconstruite."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    _add_wrist_low_bump(positions, center=140, half_width=25, depth_px=30.0)
+    # Plage mono-poignet 125..144 (20 img <= 24), ancre gauche sur 120..124 (hors [128, 152])
+    positions[125:145, LEFT_WRIST, :] = np.nan
+    interpolated[122, LEFT_WRIST] = True
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    assert abs(result.low_points[0].frame - 140) <= 1
+    assert result.low_points[0].has_interpolated_window is True
+
+
+def test_detect_hand_low_points_breaks_exact_prominence_tie_by_earlier_frame() -> None:
+    """Constat 4 : égalité exacte de proéminence garantie par symétrie exacte du signal ->
+    l'image la plus précoce (150) l'emporte sur 200."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        350, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    # Construction exactement symétrique autour de 174.5 (150 et 200 séparés de 50 img = 0,208 s)
+    half_y = np.full(175, 160.0 / image_size[1], dtype=np.float64)
+    bump_idx = np.arange(135, 166)
+    half_y[bump_idx] += (20.0 / image_size[1]) * np.sin(np.pi * (bump_idx - 135) / 30.0)
+    full_y = np.concatenate([half_y, half_y[::-1]])
+    for lm in (LEFT_WRIST, RIGHT_WRIST):
+        positions[:, lm, 1] = full_y
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    assert result.low_points[0].frame == 150
+
+
+def test_detect_hand_low_points_preserves_trough_flank_on_0_20s_single_wrist_run() -> None:
+    """Cas 982 sur reference-01 : un point bas single (0,22 tibia) situé 10 images avant une
+    ancre unique `both_valid` mais dont le creux gauche remonte à 0,208 s (50 img) de l'ancre
+    ne doit pas voir sa proéminence tronquée par la coupure de durée."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    # Bosse de 11 px (0,22 tibia) centrée en 150, creux gauche en 110 (50 img = 0,208 s avant 160)
+    _add_wrist_low_bump(positions, center=150, half_width=40, depth_px=11.0)
+    # D absent sur 0..159, ancre unique `both_valid` à droite à partir de 160
+    positions[:160, RIGHT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert len(result.low_points) == 1
+    assert abs(result.low_points[0].frame - 150) <= 1
+    assert result.low_points[0].wrist_source == "single"
+
+
+def test_detect_hand_low_points_caps_single_wrist_extrapolation_duration() -> None:
+    """Isole le plafond de durée (0,25 s = 60 img) : une bosse à 79 img (0,33 s) d'une ancre
+    unique est masquée en illisible (CA5), même à dérive nulle."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        360, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    # Both valid sur 0..100, puis gauche disparaît dès 101 ; bosse centrée en 180 (+79 img = 0,33 s)
+    _add_wrist_low_bump(positions, center=180, half_width=10, depth_px=20.0)
+    positions[101:, LEFT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.low_points == []
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 160
+    assert result.unreadable_intervals[0].end_frame == 359
+
+
+def test_detect_hand_low_points_single_anchor_before_eliminates_false_peak_on_rise() -> None:
+    """Cas 382 / check5 : écart D - G = 0,40 tibia (20 px), G perdu en 150 (ancre avant uniquement)
+    et remontée des mains à partir de 160 -> 0 point bas avec compensation (faux pic sans)."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        300, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    rise_px = np.zeros(300, dtype=np.float64)
+    rise_px[160:240] = np.linspace(0.0, 35.0, 80)
+    rise_px[240:] = 35.0
+    positions[:, LEFT_WRIST, 1] = (150.0 - rise_px) / image_size[1]
+    positions[:, RIGHT_WRIST, 1] = (170.0 - rise_px) / image_size[1]
+    positions[150:, LEFT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.low_points == []
+
+
+def test_detect_hand_low_points_single_anchor_after_compensates_and_caps_duration() -> None:
+    """Branche symétrique (`offset_after` seul) : G absent sur 0..199 (ancre droite en 200),
+    descente des mains sur 110..190 puis plateau avec écart 0,40 tibia -> compensation sans faux
+    pic et plafond de 0,25 s (60 img) avant 200 (images 0..140 illisibles)."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        360, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    desc_px = np.zeros(360, dtype=np.float64)
+    desc_px[:110] = -35.0
+    desc_px[110:190] = np.linspace(-35.0, 0.0, 80)
+    positions[:, LEFT_WRIST, 1] = (150.0 + desc_px) / image_size[1]
+    positions[:, RIGHT_WRIST, 1] = (170.0 + desc_px) / image_size[1]
+    positions[:200, LEFT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.low_points == []
+    assert result.unreadable_intervals == [
+        UnreadableInterval(
+            start_frame=0,
+            end_frame=140,
+            start_time_s=float(timestamps[0]),
+            end_time_s=float(timestamps[140]),
+            duration_s=float(timestamps[140] - timestamps[0]),
+        )
+    ]
+
+
+def test_detect_hand_low_points_preserves_low_drift_peak_on_long_two_anchor_run() -> None:
+    """Question 4 : une plage encadrée par deux ancres de plus de 0,25 s (80 img = 0,33 s)
+    mais à dérive nulle conserve son point bas (0,30 tibia) au lieu d'être coupée à 60 img."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        360, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+    _add_wrist_low_bump(positions, center=180, half_width=30, depth_px=15.0)
+    positions[140:220, LEFT_WRIST, :] = np.nan
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.unreadable_intervals == []
+    assert len(result.low_points) == 1
+    assert abs(result.low_points[0].frame - 180) <= 1
+    assert result.low_points[0].wrist_source == "single"
+
+
+def test_detect_hand_low_points_single_frame_video_is_unreadable_ca5() -> None:
+    """Régression CA5 : une vidéo d'une seule image ne peut pas être lissée et déclare [0, 0]."""
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        1, fps=240.0, image_size=image_size, tibia_px=50.0
+    )
+
+    result = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+
+    assert result.low_points == []
+    assert result.unreadable_intervals == [
+        UnreadableInterval(
+            start_frame=0,
+            end_frame=0,
+            start_time_s=float(timestamps[0]),
+            end_time_s=float(timestamps[0]),
+            duration_s=0.0,
+        )
+    ]

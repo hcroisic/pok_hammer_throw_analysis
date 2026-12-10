@@ -3,9 +3,15 @@ from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.signal import savgol_filter
+from scipy.signal import find_peaks, savgol_filter
 
 from hammer.pipeline.config import (
+    LOW_POINT_MAX_OFFSET_DRIFT_TIBIA,
+    LOW_POINT_MAX_SINGLE_WRIST_S,
+    LOW_POINT_MIN_DISTANCE_S,
+    LOW_POINT_MIN_PROMINENCE_TIBIA,
+    LOW_POINT_OFFSET_ANCHOR_S,
+    LOW_POINT_SAVGOL_WINDOW_S,
     SUPPORT_FLANK_LOOKAHEAD_S,
     SUPPORT_FLANK_SLOPE_THRESHOLD_TIBIA_PER_S,
     SUPPORT_GROUND_THRESHOLD_TIBIA,
@@ -21,6 +27,8 @@ from hammer.pipeline.config import (
 )
 from hammer.pipeline.pose import validate_positions_and_timestamps
 
+_LEFT_WRIST = 15
+_RIGHT_WRIST = 16
 _LEFT_KNEE = 25
 _RIGHT_KNEE = 26
 _LEFT_ANKLE = 27
@@ -74,6 +82,25 @@ class SupportDetectionResult:
     unreadable_intervals: list[UnreadableInterval]
 
 
+@dataclass(frozen=True)
+class HandLowPoint:
+    """Point bas des mains détecté sur la hauteur image des poignets (compensée en décalage)."""
+
+    frame: int
+    time_s: float
+    prominence_tibia: float
+    wrist_source: Literal["both", "single"]
+    has_interpolated_window: bool
+
+
+@dataclass(frozen=True)
+class LowPointDetectionResult:
+    """Résultat de la détection des points bas des mains et des zones illisibles."""
+
+    low_points: list[HandLowPoint]
+    unreadable_intervals: list[UnreadableInterval]
+
+
 def _compute_median_tibia_px(
     x_px: NDArray[np.float64],
     y_px: NDArray[np.float64],
@@ -92,6 +119,14 @@ def _compute_median_tibia_px(
     if valid.size == 0:
         return None
     return float(np.median(valid))
+
+
+def _savgol_window_len(dt: float, window_s: float) -> int:
+    """Calcule la longueur impaire (>= 5) de la fenêtre Savitzky-Golay en images."""
+    window_len = max(5, int(round(window_s / dt)))
+    if window_len % 2 == 0:
+        window_len += 1
+    return window_len
 
 
 def _compute_smoothed_signal_and_slope(
@@ -309,8 +344,7 @@ def _merge_non_ground_gaps(
             for us, ue in zip(u_starts, u_ends, strict=True):
                 sub = oriented_heel[prev_e + 1 + int(us) : prev_e + 2 + int(ue)]
                 if not (
-                    bool(np.all(np.isfinite(sub)))
-                    and bool(np.any(sub > heel_ground_threshold))
+                    bool(np.all(np.isfinite(sub))) and bool(np.any(sub > heel_ground_threshold))
                 ):
                     subgaps_have_positive_proof = False
                     break
@@ -750,3 +784,335 @@ def detect_single_support_phases(
         )
 
     return SupportDetectionResult(phases=phases, unreadable_intervals=unreadable_intervals)
+
+
+def _fill_single_wrist_runs(
+    y_hands: NDArray[np.float64],
+    anchor_interpolated: NDArray[np.bool_],
+    y_present: NDArray[np.float64],
+    y_missing: NDArray[np.float64],
+    single_mask: NDArray[np.bool_],
+    other_valid: NDArray[np.bool_],
+    both_valid: NDArray[np.bool_],
+    both_interpolated: NDArray[np.bool_],
+    anchor_frames: int,
+    max_single_frames: int,
+    max_offset_drift_tibia: float,
+) -> None:
+    """Reconstruit `y_hands` sur les plages mono-poignet sous plafonds de durée et de dérive.
+
+    - Aucun pont aveugle : si la plage touche directement l'autre poignet seul sans image commune
+      `both_valid`, les images frontières restent `NaN` pour couper le segment Savitzky-Golay.
+    - Deux ancres `both_valid` : interpolation linéaire uniquement si
+      `|offset_after - offset_before| <= max_offset_drift_tibia` (sans plafond de durée, car
+      l'écart est borné aux deux extrémités) ; sinon la plage reste `NaN`.
+    - Une seule ancre `both_valid` : décalage constant prolongé jusqu'à `max_single_frames` de
+      l'ancre, et `NaN` au-delà.
+    - Aucune ancre `both_valid` : conserve le poignet présent sans plafond (pas de marche).
+    - Le drapeau R1 des images d'ancre utilisées se propage via `anchor_interpolated`.
+    """
+    n_frames = y_hands.shape[0]
+    if n_frames == 0 or not np.any(single_mask):
+        return
+
+    padded = np.concatenate(([False], single_mask, [False]))
+    diff = np.diff(padded.astype(np.int8))
+    starts = np.flatnonzero(diff == 1)
+    ends = np.flatnonzero(diff == -1) - 1
+
+    for raw_start, raw_end in zip(starts, ends, strict=True):
+        start, end = int(raw_start), int(raw_end)
+        cut_left = start > 0 and bool(other_valid[start - 1])
+        cut_right = end + 1 < n_frames and bool(other_valid[end + 1])
+
+        offset_before: float | None = None
+        interp_before = False
+        if start > 0 and bool(both_valid[start - 1]):
+            anchor_start = max(0, start - anchor_frames)
+            while anchor_start < start - 1 and not np.all(both_valid[anchor_start:start]):
+                anchor_start += 1
+            offset_before = float(
+                np.median(y_missing[anchor_start:start] - y_present[anchor_start:start])
+            )
+            interp_before = bool(np.any(both_interpolated[anchor_start:start]))
+
+        offset_after: float | None = None
+        interp_after = False
+        if end + 1 < n_frames and bool(both_valid[end + 1]):
+            anchor_end = min(n_frames, end + 1 + anchor_frames)
+            while anchor_end > end + 2 and not np.all(both_valid[end + 1 : anchor_end]):
+                anchor_end -= 1
+            offset_after = float(
+                np.median(y_missing[end + 1 : anchor_end] - y_present[end + 1 : anchor_end])
+            )
+            interp_after = bool(np.any(both_interpolated[end + 1 : anchor_end]))
+
+        run_len = end - start + 1
+        if offset_before is not None and offset_after is not None:
+            if abs(offset_after - offset_before) <= max_offset_drift_tibia:
+                weights = np.arange(1, run_len + 1, dtype=np.float64) / float(run_len + 1)
+                offset = offset_before + (offset_after - offset_before) * weights
+                y_hands[start : end + 1] = y_present[start : end + 1] + 0.5 * offset
+                if interp_before or interp_after:
+                    anchor_interpolated[start : end + 1] = True
+        elif offset_before is not None:
+            fill_end = min(end + 1, start + max_single_frames)
+            y_hands[start:fill_end] = y_present[start:fill_end] + 0.5 * offset_before
+            if interp_before:
+                anchor_interpolated[start:fill_end] = True
+        elif offset_after is not None:
+            fill_start = max(start, end + 1 - max_single_frames)
+            y_hands[fill_start : end + 1] = y_present[fill_start : end + 1] + 0.5 * offset_after
+            if interp_after:
+                anchor_interpolated[fill_start : end + 1] = True
+        else:
+            y_hands[start : end + 1] = y_present[start : end + 1]
+
+        if cut_left:
+            y_hands[start] = np.nan
+        if cut_right:
+            y_hands[end] = np.nan
+
+
+def _build_offset_compensated_hands_signal(
+    y_left_tibia: NDArray[np.float64],
+    y_right_tibia: NDArray[np.float64],
+    left_valid: NDArray[np.bool_],
+    right_valid: NDArray[np.bool_],
+    both_interpolated: NDArray[np.bool_],
+    dt: float,
+    offset_anchor_s: float,
+    max_single_wrist_s: float,
+    max_offset_drift_tibia: float,
+) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+    """Construit la hauteur moyenne des poignets (en tibias) et le masque R1 des ancres."""
+    n_frames = y_left_tibia.shape[0]
+    both_valid = left_valid & right_valid
+    left_only = left_valid & ~right_valid
+    right_only = ~left_valid & right_valid
+
+    anchor_frames = max(1, int(round(offset_anchor_s / dt)))
+    max_single_frames = max(1, int(round(max_single_wrist_s / dt)))
+
+    y_hands = np.full(n_frames, np.nan, dtype=np.float64)
+    anchor_interpolated = np.zeros(n_frames, dtype=bool)
+    y_hands[both_valid] = 0.5 * (y_left_tibia[both_valid] + y_right_tibia[both_valid])
+
+    _fill_single_wrist_runs(
+        y_hands,
+        anchor_interpolated,
+        y_left_tibia,
+        y_right_tibia,
+        left_only,
+        right_only,
+        both_valid,
+        both_interpolated,
+        anchor_frames,
+        max_single_frames,
+        max_offset_drift_tibia,
+    )
+    _fill_single_wrist_runs(
+        y_hands,
+        anchor_interpolated,
+        y_right_tibia,
+        y_left_tibia,
+        right_only,
+        left_only,
+        both_valid,
+        both_interpolated,
+        anchor_frames,
+        max_single_frames,
+        max_offset_drift_tibia,
+    )
+    return y_hands, anchor_interpolated
+
+
+def detect_hand_low_points(
+    image_positions: NDArray[np.float64],
+    timestamps: NDArray[np.float64],
+    interpolated: NDArray[np.bool_],
+    image_size: tuple[int, int],
+    *,
+    savgol_window_s: float = LOW_POINT_SAVGOL_WINDOW_S,
+    min_prominence_tibia: float = LOW_POINT_MIN_PROMINENCE_TIBIA,
+    min_distance_s: float = LOW_POINT_MIN_DISTANCE_S,
+    offset_anchor_s: float = LOW_POINT_OFFSET_ANCHOR_S,
+    max_single_wrist_s: float = LOW_POINT_MAX_SINGLE_WRIST_S,
+    max_offset_drift_tibia: float = LOW_POINT_MAX_OFFSET_DRIFT_TIBIA,
+) -> LowPointDetectionResult:
+    """Détecte les points bas des mains (maxima locaux de y image) sur les poignets.
+
+    L'attribut `has_interpolated_window` est vrai si un poignet fini utilisé dans la fenêtre
+    de lissage ou une image d'ancre d'offset de la plage est interpolé.
+    """
+    n_frames, n_landmarks = validate_positions_and_timestamps(image_positions, timestamps)
+    if n_landmarks < _MIN_LANDMARKS:
+        raise ValueError(
+            f"image_positions doit contenir au moins {_MIN_LANDMARKS} points, reçu {n_landmarks}."
+        )
+    if interpolated.shape != (n_frames, n_landmarks):
+        raise ValueError(
+            f"interpolated doit avoir la forme {(n_frames, n_landmarks)}, "
+            f"reçu {interpolated.shape}."
+        )
+    if not (savgol_window_s > 0.0) or not np.isfinite(savgol_window_s):
+        raise ValueError(
+            f"savgol_window_s doit être strictement positif et fini, reçu {savgol_window_s}."
+        )
+    if not (min_prominence_tibia > 0.0) or not np.isfinite(min_prominence_tibia):
+        raise ValueError(
+            "min_prominence_tibia doit être strictement positif et fini, "
+            f"reçu {min_prominence_tibia}."
+        )
+    if not (min_distance_s >= 0.0) or not np.isfinite(min_distance_s):
+        raise ValueError(f"min_distance_s doit être positif ou nul et fini, reçu {min_distance_s}.")
+    if not (offset_anchor_s > 0.0) or not np.isfinite(offset_anchor_s):
+        raise ValueError(
+            f"offset_anchor_s doit être strictement positif et fini, reçu {offset_anchor_s}."
+        )
+    if not (max_single_wrist_s > 0.0) or not np.isfinite(max_single_wrist_s):
+        raise ValueError(
+            f"max_single_wrist_s doit être strictement positif et fini, reçu {max_single_wrist_s}."
+        )
+    if not (max_offset_drift_tibia > 0.0) or not np.isfinite(max_offset_drift_tibia):
+        raise ValueError(
+            "max_offset_drift_tibia doit être strictement positif et fini, "
+            f"reçu {max_offset_drift_tibia}."
+        )
+    width, height = image_size
+    if width <= 0 or height <= 0:
+        raise ValueError(f"image_size doit être strictement positif, reçu {image_size}.")
+
+    if n_frames == 0:
+        return LowPointDetectionResult(low_points=[], unreadable_intervals=[])
+
+    x_px = image_positions[:, :, 0] * float(width)
+    y_px = image_positions[:, :, 1] * float(height)
+
+    tibia_px = _compute_median_tibia_px(x_px, y_px)
+    if tibia_px is None:
+        start_t = float(timestamps[0])
+        end_t = float(timestamps[-1])
+        return LowPointDetectionResult(
+            low_points=[],
+            unreadable_intervals=[
+                UnreadableInterval(
+                    start_frame=0,
+                    end_frame=n_frames - 1,
+                    start_time_s=start_t,
+                    end_time_s=end_t,
+                    duration_s=end_t - start_t,
+                )
+            ],
+        )
+
+    y_left_tibia = y_px[:, _LEFT_WRIST] / tibia_px
+    y_right_tibia = y_px[:, _RIGHT_WRIST] / tibia_px
+    left_valid = np.isfinite(y_left_tibia)
+    right_valid = np.isfinite(y_right_tibia)
+    any_wrist = left_valid | right_valid
+
+    if n_frames == 1:
+        t0 = float(timestamps[0])
+        return LowPointDetectionResult(
+            low_points=[],
+            unreadable_intervals=[
+                UnreadableInterval(
+                    start_frame=0,
+                    end_frame=0,
+                    start_time_s=t0,
+                    end_time_s=t0,
+                    duration_s=0.0,
+                )
+            ],
+        )
+
+    if not np.any(any_wrist):
+        unreadable_intervals = _extract_unreadable_intervals(~any_wrist, timestamps)
+        return LowPointDetectionResult(low_points=[], unreadable_intervals=unreadable_intervals)
+
+    dt = float(np.median(np.diff(timestamps)))
+    both_interpolated = (left_valid & interpolated[:, _LEFT_WRIST]) | (
+        right_valid & interpolated[:, _RIGHT_WRIST]
+    )
+    y_hands_tibia, anchor_interpolated = _build_offset_compensated_hands_signal(
+        y_left_tibia,
+        y_right_tibia,
+        left_valid,
+        right_valid,
+        both_interpolated,
+        dt,
+        offset_anchor_s,
+        max_single_wrist_s,
+        max_offset_drift_tibia,
+    )
+
+    smoothed, _ = _compute_smoothed_signal_and_slope(y_hands_tibia, timestamps, savgol_window_s)
+    readable = np.isfinite(smoothed)
+    unreadable_intervals = _extract_unreadable_intervals(~readable, timestamps)
+
+    if not np.any(readable):
+        return LowPointDetectionResult(low_points=[], unreadable_intervals=unreadable_intervals)
+
+    window_len = _savgol_window_len(dt, savgol_window_s)
+    half_win = window_len // 2
+
+    padded = np.concatenate(([False], readable, [False]))
+    diff = np.diff(padded.astype(np.int8))
+    starts = np.flatnonzero(diff == 1)
+    ends = np.flatnonzero(diff == -1)
+
+    # 1. Candidats dépassant la proéminence minimale, filtrés par marge d'une demi-fenêtre.
+    candidates: list[tuple[int, float, Literal["both", "single"], bool]] = []
+    for seg_start, seg_end in zip(starts, ends, strict=True):
+        seg = smoothed[seg_start:seg_end]
+        seg_len = int(seg_end - seg_start)
+        peaks, props = find_peaks(seg, prominence=min_prominence_tibia)
+        prominences = props["prominences"]
+
+        for rel_idx, prom in zip(peaks, prominences, strict=True):
+            rel_i = int(rel_idx)
+            if rel_i < half_win or (seg_len - 1 - rel_i) < half_win:
+                continue
+
+            frame = int(seg_start) + rel_i
+            win = slice(frame - half_win, frame + half_win + 1)
+            used_left = left_valid[win]
+            used_right = right_valid[win]
+            wrist_source: Literal["both", "single"] = (
+                "both" if bool(np.all(used_left & used_right)) else "single"
+            )
+            has_interp = bool(
+                np.any(
+                    (used_left & interpolated[win, _LEFT_WRIST])
+                    | (used_right & interpolated[win, _RIGHT_WRIST])
+                    | anchor_interpolated[win]
+                )
+            )
+            candidates.append((frame, float(prom), wrist_source, has_interp))
+
+    # 2. Suppression non-maximale gloutonne globale sur toute la séquence (en secondes, R8 ;
+    #    en cas d'égalité exacte de proéminence, l'image la plus précoce l'emporte).
+    by_prominence = sorted(candidates, key=lambda item: (-item[1], item[0]))
+    kept: list[tuple[int, float, Literal["both", "single"], bool]] = []
+    for item in by_prominence:
+        frame = item[0]
+        if all(
+            abs(float(timestamps[frame] - timestamps[kept_item[0]])) >= min_distance_s
+            for kept_item in kept
+        ):
+            kept.append(item)
+    kept.sort(key=lambda item: item[0])
+
+    low_points = [
+        HandLowPoint(
+            frame=frame,
+            time_s=float(timestamps[frame]),
+            prominence_tibia=prom,
+            wrist_source=wrist_source,
+            has_interpolated_window=has_interp,
+        )
+        for frame, prom, wrist_source, has_interp in kept
+    ]
+
+    return LowPointDetectionResult(low_points=low_points, unreadable_intervals=unreadable_intervals)

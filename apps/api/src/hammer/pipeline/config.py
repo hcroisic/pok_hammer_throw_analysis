@@ -65,3 +65,31 @@ SUPPORT_HEEL_GROUND_THRESHOLD_TIBIA: float = 0.30
 # nouveau lever caché dans un trou de la pointe (aligné sur le seuil bas 0,15 tibia, au-dessus du
 # bruit image-à-image mais bien sous la hauteur d'un second appui simple).
 SUPPORT_HEEL_REBOUND_THRESHOLD_TIBIA: float = 0.15
+
+
+# Détection des points bas des mains (T07b)
+# Fenêtre de lissage Savitzky-Golay (ordre 3) sur le signal moyen des poignets (~10-15 % d'un tour ;
+# fixe aussi la marge minimale d'une demi-fenêtre au bord d'un trou NaN).
+LOW_POINT_SAVGOL_WINDOW_S: float = 0.10
+
+# Proéminence minimale (en tibias) d'un point bas des mains : se place entre le bruit mesuré
+# sur Hindelang (0,06 tibia) et le plus petit vrai point bas de reference-01 (0,22 tibia).
+LOW_POINT_MIN_PROMINENCE_TIBIA: float = 0.15
+
+# Écart minimal entre deux points bas consécutifs (en secondes) : borne biomécanique sous la
+# durée minimale d'un tour de marteau élite (~0,40-0,45 s), contre les doubles pics.
+LOW_POINT_MIN_DISTANCE_S: float = 0.35
+
+# Durée de la fenêtre d'ancre (en secondes) où les deux poignets sont fiables pour calibrer
+# le décalage vertical D - G avant/après une plage mono-poignet (minimum 1 image à basse cadence).
+LOW_POINT_OFFSET_ANCHOR_S: float = 0.02
+
+# Durée maximale (en secondes) d'extrapolation depuis une ancre unique `both_valid` :
+# laisse visible le flanc d'un point bas (~0,20 s du creux au sommet) sans extrapoler
+# indéfiniment ; les plages encadrées par deux ancres sont bornées par la dérive d'offset,
+# et les plages sans ancre (sans marche d'offset) n'ont pas de plafond de durée.
+LOW_POINT_MAX_SINGLE_WRIST_S: float = 0.25
+
+# Dérive maximale tolérée (en tibias) du décalage D - G entre les deux bornes d'une plage
+# mono-poignet : limite la demi-rampe ajoutée au signal moyen à <= 0,05 tibia.
+LOW_POINT_MAX_OFFSET_DRIFT_TIBIA: float = 0.10
