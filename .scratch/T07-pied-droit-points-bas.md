@@ -342,3 +342,36 @@ plages mono-poignet encadrées par deux ancres `both_valid` (chaîne T04 → T06
   - `reference-01` : `982, 1215, 1413, 1592` (`0` faux positif ; les artefacts de bascule `382`, `798` et `425` avant le lancer sont éliminés) ; incertitude propre MediaPipe sur extremum plat documentée à `± 2–3 images` (`~10 ms` à 240 i/s, cas `1413`).
   - `Hindelang` : `659, 1048` (avant les tours, `has_interpolated_window=True`), `0` point bas dans les 3 tours (`1338–1973`) avec trous tracés en CA5.
   - Renvoi à **H11** dans `docs/hypotheses-metier.md` (statut « à valider », critique : porte le point bas d'entrée `982` mesuré en `single`, question n° 5 à l'entraîneuse sur le mouvement séparé des mains avant les moulinets).
+
+#### Découpage en tours et métriques T07c (spec finale alignée sur le code)
+
+1. **Identification des tours vs pas parasites (H6, H8, constats 1–4, A–D) :**
+   - **Fusion des fragments d'un même appui (constat 2 / 8) :** deux fragments consécutifs `(lever, None)` puis `(None, pose)` sont regroupés en un événement unique uniquement s'ils portent le même `lifted_label`, durent `<= TURN_MAX_SINGLE_SUPPORT_S (0.65 s)` et ne sont séparés par aucun point bas des mains.
+   - **Décision « cette phase est-elle un tour ? » par chaînage temporel :**
+     - Les phases d'appui s'enchaînent en tours tant que l'écart entre levers consécutifs reste `<= TURN_MAX_DURATION_S (1.30 s)` (ou qu'un seul cycle intermédiaire `[t_PB_i, t_PB_{i+1}]` a son appui manqué par T07a une fois les tours démarrés).
+     - **Pas d'ajustement avant les tours (B) :** une phase précédant `first_lp` n'est retenue que si elle s'enchaîne (`<= 1,30 s`) jusqu'à `first_lp` **et** que le premier cycle `[first_lp, lp_1]` est lui-même actif (sinon c'est un pas isolé avant des moulinets vides, exclu).
+     - **Pas de récupération après le lâcher (C) :** après `last_lp`, on ne retient que la chaîne contiguë (`<= 1,30 s` entre appuis) démarrant à `last_lp` ; si des tours fermés existent déjà et qu'il n'y a qu'une seule phase isolée après `last_lp` sans trou illisible des poignets, elle est écartée comme pas de récupération.
+     - **Rôle de `TURN_MAX_ENTRY_GAP_S = 0.75 s` :** décide uniquement si un point bas d'entrée (`lp_start` ou `last_lp`) s'accroche comme `start_low_point` (`<= 0,75 s` avant le lever), jamais si la phase est un tour (sur Hindelang, les 3 appuis enchaînés `1,80 s` après `1048` produisent bien 3 tours avec `start_low_point = None`).
+   - **Invariant « au plus un lever par tour » :** si un intervalle `[lp_i, lp_{i+1}]` contient `>= 2` levers ou vérifie `span_s > 1.30 s`, il est découpé en autant de tours sans super-tour (`duration_s = None`, `duration_low_confidence = True`), en testant la compatibilité des bornes (`<= 0,75 s` en entrée, `<= 1,30 s`) avant la proximité.
+   - **Cycle vide entre deux points bas :** une fois les tours démarrés, un cycle `[lp_i, lp_{i+1}]` (`<= 1,30 s`) sans phase validée est conservé avec `support_phase = None` (`support_low_confidence = True`, `delta_low_confidence = True`).
+
+2. **Point bas retenu pour $\Delta_k$ (H12) :**
+   - $\Delta_k = t_{PB, k} - t_{PD, k}$ utilise systématiquement **le point bas de clôture $t_{PB, k}$** du tour $k$ auquel est rattaché le lever (évite tout saut de $\pm T_k$ sur une pose tardive, où $\Delta_k < 0$).
+
+3. **Durée $T_k$, unité de $\phi_k$ (`phi_ratio`) et durées d'appui :**
+   - $T_k = t_{PB, k} - t_{PB, k-1}$ et **`phi_ratio` $= \Delta_k / T_k$** (grandeur sans dimension dans le code selon `AGENTS.md`, convertie en degrés $\phi_{\text{deg}} = 360^\circ \times \text{phi\_ratio}$ à l'affichage front selon le cadrage 6.1).
+   - $t_{\text{simple}, k} = t_{PD, k} - t_{LD, k}$ et $t_{\text{double}, k} = t_{LD, k+1} - t_{PD, k}$ (de la pose du tour $k$ au lever du tour $k + 1$), calculé uniquement si les deux tours sont contigus (`end_lp == next_start_lp`), `t_simple + t_double <= 1.30 s` et sans intervalle illisible des pieds intercalé (`None` au dernier tour $n$).
+
+4. **Confiance par métrique (R3, `TURN_MIN_RELIABLE_RATIO = 0.80`) et conformité CA5 :**
+   - `TurnMetrics.low_confidence` vaut `True` dès qu'au moins un des trois drapeaux R3 est levé :
+     - `duration_low_confidence` ($T_k$) : `>= 1` poignet fini sur les fenêtres `LOW_POINT_SAVGOL_WINDOW_S` (`0,10 s`) autour de `start_low_point` et `end_low_point`.
+     - `support_low_confidence` ($t_{\text{simple}, k}$, $t_{\text{double}, k}$) : 4 repères des pieds finis sur les fenêtres `SUPPORT_SAVGOL_WINDOW_S` (`0,03 s`) des bornes datées **et** `>= 1` repère visible par pied sur le cycle d'appui et l'ensemble du tour (y compris le double appui du dernier tour sans point bas ; CA5 fixé en durée `~342 ms`, R8).
+     - `delta_low_confidence` ($\Delta_k$, `phi_ratio`) : évalué séparément sur les fenêtres locales autour de $t_{PD, k}$ (`0,03 s`, pieds) et de $t_{PB, k}$ (`0,10 s`, poignets).
+
+5. **Valeurs attendues et vérifiées sur `reference-01` et `Hindelang` (240 i/s, chaîne T04 → T07c) :**
+   - **`reference-01` :**
+     - **Tour 1 (`982 -> 1215`, appui `1077..1162`) :** $T_1 = 0,971\text{ s}$, $t_{\text{simple},1} = 0,354\text{ s}$, $t_{\text{double},1} = 0,492\text{ s}$, $\Delta_1 = 0,221\text{ s}$, $\text{phi\_ratio}_1 = 0,227$ (`81,8°`), R3 `F / F / F`.
+     - **Tour 2 (`1215 -> 1413`, appui `1280..1357`) :** $T_2 = 0,825\text{ s}$, $t_{\text{simple},2} = 0,321\text{ s}$, $t_{\text{double},2} = 0,475\text{ s}$, $\Delta_2 = 0,233\text{ s}$, $\text{phi\_ratio}_2 = 0,283$ (`101,8°`), R3 `F / F / F`.
+     - **Tour 3 (`1413 -> 1592`, appui `1471..1547`) :** $T_3 = 0,746\text{ s}$, $t_{\text{simple},3} = 0,317\text{ s}$, $t_{\text{double},3} = \text{None}$, $\Delta_3 = 0,188\text{ s}$, $\text{phi\_ratio}_3 = 0,251$ (`90,5°`), R3 `F / F / F`.
+   - **`Hindelang` :** point bas `1048` (`1,80 s > 0,75 s` avant le 1ᵉʳ lever `1479`) non accroché ; **3 tours** émis avec `start_low_point = None`, `end_low_point = None`, $T_k = \Delta_k = \text{phi\_ratio} = \text{None}$, $t_{\text{simple}} = 0,312 / 0,279 / 0,271\text{ s}$, $t_{\text{double}} = 0,479 / 0,329 / \text{None}\text{ s}$, R3 `T / F / T`.
+   - **Suite pour T09 :** sur `reference-01`, les levers des tours 2 et 3 sont détectés `+8` images (`~33 ms`) après le repérage manuel (`1280` vs `1272`, `1471` vs `1463`), sous-estimant $t_{\text{simple}}$ et surestimant $t_{\text{double}}$ d'environ `30 ms` sans affecter $\Delta_k$.

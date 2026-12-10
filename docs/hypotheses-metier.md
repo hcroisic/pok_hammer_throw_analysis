@@ -29,6 +29,8 @@ telles qu'elles ont été citées ; **lien exact à ajouter** pour celles qui n'
 
 | H11 | Les deux mains tiennent la poignée ensemble et bougent comme un seul point pendant les tours ; **avant les moulinets**, elles peuvent bouger indépendamment (une main saisit la poignée pendant que l'autre la tient ?) | T07b (`detect_hand_low_points` : reconstruction du signal des mains quand un seul poignet est fiable, décalage G/D) ; porte le point bas d'entrée, mesuré sur un seul poignet sur reference-01 (982) | Mesuré sur reference-01 (2026-12-10, image, chaîne T04 → T06b) : écart vertical D − G de 0,016 ± 0,033 tibia pendant les tours (max 0,088), mais jusqu'à ± 0,5 tibia avant le lancer (images ~300-450, changement de signe, sans inversion G/D décelée) ; cet écart a créé 3 faux points bas (382, 798, 425). Mains jointes pendant les tours : supposé | à valider + **critique** (découpage en tours, point bas d'entrée) | « Avant les moulinets, l'athlète tient-il la poignée d'une seule main, ou les deux mains bougent-elles séparément ? À partir de quel moment les deux mains sont-elles jointes sur la poignée ? » |
 
+| H12 | L'avance du pied droit Δ_k se mesure par rapport au point bas **qui clôt le tour** où le pied se pose (le point bas qui suit la pose), et non au point bas le plus proche ; le 1er tour s'ouvre au dernier point bas des mains avant le 1er lever du pied droit, les cycles précédents sans appui simple étant des moulinets | T07c (`detect_turns` : association pose → point bas, Δ_k et φ_k ; découpage moulinets / tours, piste de H6) | Supposé (choix de T07c, 2026-12-10, pour éviter un saut de ± T_k sur une pose tardive) ; cadrage 6.1 dit « le point bas le plus proche » | à valider + **critique** (KPI principal) | « Quand vous dites que le pied droit se pose avant le point bas, c'est toujours le point bas qui suit la pose dans le même tour ? Et le premier tour commence-t-il au point bas qui précède le premier décollement du pied droit ? » ; « Pendant les moulinets, l'athlète fait-il parfois un pas d'ajustement (pied qui décolle) avant le premier vrai tour ? » ; « Après le lâcher, y a-t-il presque toujours un pas de récupération du pied droit ? » |
+
 ## Questions en attente pour le prochain échange
 
 Regroupées pour le tournage (tâche 2), avec les points ouverts de la section 12 du cadrage :
@@ -40,7 +42,12 @@ Regroupées pour le tournage (tâche 2), avec les points ouverts de la section 1
 4. H6 : son repère à l'œil pour le premier tour.
 5. H11 : avant les moulinets, une seule main sur la poignée, ou deux mains qui bougent séparément ?
    À partir de quand sont-elles jointes ? (critique : point bas d'entrée)
-6. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
+6. H12 : Δ_k mesuré par rapport au point bas qui suit la pose dans le même tour ? 1er tour ouvert
+   au point bas qui précède le 1er décollement du pied droit ? (critique : KPI principal ; complète H6)
+   Pendant les moulinets, un pas d'ajustement (pied qui décolle) avant le 1er vrai tour est-il
+   courant ? Après le lâcher, le pied droit fait-il presque toujours un pas de récupération ?
+   (T07c : un tel pas ne doit ouvrir ni ajouter de tour)
+7. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
 
 ## À mesurer sur nos vidéos (T07, T09)
 
