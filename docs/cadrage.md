@@ -164,6 +164,8 @@ Six étapes transforment la vidéo en métriques. La simulation ci-dessous montr
 
 **Validation sur vraies vidéos (sprint 1)** : sur des passages bien suivis (visibilité > 0,9), effacer artificiellement des trous de 20 à 200 ms, interpoler, puis comparer à la position d'origine. La courbe obtenue fixe le seuil final, aujourd'hui 100 ms. Les poses du pied droit sont comparées de même à un repérage manuel, image par image, sur une vidéo.
 
+**Résultat (T09, 2026-12-10) et décision (2026-12-11)** : en repère monde (relatif au bassin), l'erreur médiane reste sous 2 cm jusqu'à ~ 70 ms pour les pieds, ~ 55 ms pour les épaules et ~ 30 ms seulement pour les poignets (6,6 cm à 100 ms). Le seuil de 100 ms est **conservé pour la détection des événements** (poses, levers, points bas), qui date des instants : en coordonnées image, l'erreur d'interpolation à 100 ms vaut 0,4 % de tibia pour les pieds, vingt fois moins que le plus petit seuil d'appui, et 4,7 % de tibia pour les poignets, trois fois moins que la proéminence minimale d'un point bas (15 %). En revanche, **la vitesse des mains et le rayon excluent les images où un poignet est interpolé** (sections 6.3 et 6.4). Détail : `.scratch/T09-validation-seuils.md`.
+
 ## 6. Les métriques, dans l'ordre de l'entraîneuse
 
 D'abord le timing du pied droit, puis la vitesse de chaque tour, puis le rayon. Les métriques de temps ne dépendent ni de l'échelle ni de la profondeur : ce sont les plus fiables avec une seule caméra.
@@ -201,6 +203,9 @@ v(t) = \left\lVert \frac{d\,\mathbf{P}_m}{dt}(t) \right\rVert \quad [\mathrm{m/s
 - Synthèse : maximum de chaque tour, qui doit croître d'un tour à l'autre.
 - Le chiffre préféré de l'entraîneuse est la vitesse de la boule en fin de tour ; elle part à 27–28 m/s chez les finalistes mondiaux ([Brian Mac](https://brianmac.co.uk/hammer/index.htm)). La suivre demande l'option C3, l'estimer l'option C2.
 - Ordre de grandeur attendu pour les mains : environ 9 m/s avec les hypothèses de la simulation.
+- **Images exclues (décision T09, 2026-12-11)** : la vitesse n'est calculée que sur les images où aucun des deux poignets n'est interpolé (`interpolated[:, 15] | interpolated[:, 16]` faux). Les autres images de Pₘ sont mises à NaN avant le filtre de Savitzky-Golay, comme les trous de plus de 100 ms (R2, CA5) ; le taux d'images fiables qui en résulte décide de la mention « faible confiance » (R3). Raison : sur un trou de 100 ms, un poignet interpolé s'écarte au plus de 6,6 cm de sa position (médiane), donc Pₘ d'environ 3,3 cm ; pour le poignet, 2 cm ne sont tenus que jusqu'à ~ 30 ms, pour Pₘ jusqu'à ~ 60 ms. Le plafond de 2 cm porte ici sur le poignet (choix le plus strict).
+- **Conséquence pour CA4** : CA4 demande que les 6 images interpolées du poignet soient « hachurées sur la courbe ». Avec cette règle, les courbes de vitesse et de rayon sont **interrompues** sur ces images (comme en CA5) ; seule une courbe de position du poignet pourrait les montrer hachurées. CA4 est à réécrire avant la recette (tâche 14) : voir T07f.
+- **À trancher (T07f) : Pₘ reconstruit depuis un seul poignet.** R1 le compte comme interpolé : lu avec la règle ci-dessus, il est donc **exclu** aussi, et il ne reste que les images où les deux poignets sont vus (24 à 42 % des images des tours). Le garder demanderait de modifier R1 ou cette règle. Mesure T09 (erreur par image sur Pₘ, voisins à moins de 50 ms écartés, comme pour un vrai trou de plus de 100 ms) : 3 à 11 cm en médiane avec l'écart moyen de la fenêtre des tours, 4 à 6 cm avec un écart moyen local ; jamais sous 2 cm.
 
 ### 6.4 Rayon de giration et pertes de rayon
 
@@ -212,6 +217,7 @@ R_{\mathrm{bras}}(t) = \left\lVert \mathbf{P}_m(t) - \tfrac{1}{2}\big(\mathbf{P}
 - L'app voit la partie bras, R\_bras. Le rayon complet s'estime en ajoutant la longueur du marteau L, au plus 1,215 m chez les hommes, si bras et câble restent alignés.
 - Une perte de rayon, c'est R\_bras qui baisse dans le tour : les bras plient ou tirent, la boule tourne sur un cercle plus petit, donc moins vite (v = ωr). Le seuil d'alerte, en centimètres, se fixe avec l'entraîneuse.
 - Synthèse : moyenne par tour et plus forte perte, avec l'instant où elle survient.
+- **Images exclues** : les mêmes que pour la vitesse (section 6.3). Les épaules interpolées restent sous 2 cm jusqu'à ~ 55 ms seulement (T09) : leur exclusion est à trancher avec T07f.
 
 ### 6.5 Devancer le marteau (X-factor, option exploratoire)
 
@@ -378,7 +384,7 @@ Sept KPI disent si le POK a réussi ; chacun a une cible et une action prévue s
 | Produit | Part d'images fiables par lancer, ni interpolées ni exclues | ≥ 85 % | Passer à 120 images/s ou changer l'angle de la caméra |
 | Produit | L'entraîneuse et deux athlètes retrouvent seuls le tour où le pied droit se pose trop tard | 3 testeurs sur 3, sans aide | Annoter les courbes par tour, simplifier la page |
 | Technique | Temps de traitement, p95 | < 2 min pour un lancer de 8 s à 240 images/s, modèle Heavy | Réduire l'entrée à 720p ; passer au modèle Full seulement si la cible n'est toujours pas tenue à 240 images/s |
-| Technique | Erreur d'interpolation médiane (masquage artificiel, trous ≤ 100 ms) | ≤ 2 cm | Baisser le seuil de trou maximal |
+| Technique | Erreur d'interpolation médiane (masquage artificiel, trous ≤ 100 ms) | ≤ 2 cm | Baisser le seuil de trou maximal, ou exclure les points interpolés des métriques de position. Mesure T09 à 100 ms : **non tenu** (poignets 6,6 cm, épaules 4,0 cm, pieds 2,6 cm) ; décision : poignets exclus de la vitesse et du rayon (section 6.3) |
 | Technique | Temps de réponse de `POST /analyses`, hors envoi | < 2 s | Vérifier que rien de lourd ne tourne dans la requête |
 | Technique | Écart entre poses du pied détectées et repérées à la main | ≤ 2 images, soit 8 ms à 240 images/s | Revoir les seuils de détection, ou filmer de côté |
 

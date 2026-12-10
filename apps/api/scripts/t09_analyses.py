@@ -8,6 +8,8 @@ Depuis `apps/api` (les chemins `NPZ` et `REF` sont ceux de `data/t09/` et de
     uv run python scripts/t09_analyses.py balayage --cas NPZ=REF [--cas NPZ=REF ...]
     uv run python scripts/t09_analyses.py masquage NPZ [NPZ ...] [--seed 0]
     uv run python scripts/t09_analyses.py poignets NPZ --reference REF
+    uv run python scripts/t09_analyses.py reconstruction NPZ --reference REF \
+        [--local-s 0.10] [--gap-s 0.10]
 
 - `delta` : métriques par tour détectées (T07c) contre les mêmes métriques calculées sur le
   repérage manuel, avec la règle de clôture de H12 (le tour k est le cycle de points bas qui
@@ -19,6 +21,7 @@ Depuis `apps/api` (les chemins `NPZ` et `REF` sont ceux de `data/t09/` et de
   repère monde de MediaPipe, **centré sur le milieu des hanches** (erreur relative au bassin) ;
   `--repere image` : pixels et % de tibia, les coordonnées que T07 utilise pour dater.
 - `poignets` : condition du go conditionnel (au moins un poignet fiable à partir du 1er tour).
+- `reconstruction` : erreur de P_m reconstruit depuis un seul poignet et l'écart moyen (R1).
 
 Rien n'est écrit sur disque : tout est imprimé.
 """
@@ -511,6 +514,81 @@ def run_poignets(npz: Path, reference: Path) -> int:
     return 0
 
 
+# --- reconstruction de P_m depuis un seul poignet -----------------------------------------
+
+
+def run_reconstruction(npz: Path, reference: Path, local_s: float, gap_s: float) -> int:
+    """Erreur de P_m reconstruit depuis un seul poignet + écart moyen (R1), en repère monde.
+
+    Sur les images où les deux poignets sont fiables (après T04) : P_m = (G + D) / 2 ; depuis un
+    seul poignet, P_m ≈ G + d̄ / 2 (ou D − d̄ / 2), avec d = D − G. L'erreur **par image sur P_m**
+    vaut |d − d̄| / 2, que l'on reconstruise depuis G ou depuis D.
+
+    R1 ne reconstruit qu'au-delà d'un trou de `gap_s` (100 ms, R2) : l'image i est alors au moins à
+    `gap_s / 2` de la plus proche image vue des deux côtés. On simule ce cas en calculant d̄ sans les
+    images à moins de `gap_s / 2` de i :
+    - « global » : toutes les autres images de la fenêtre ;
+    - « local » : les images entre `gap_s / 2` et `gap_s / 2 + local_s` de i.
+    Fenêtre : du point bas d'entrée (sinon du 1er lever) au dernier point bas ou à la dernière pose.
+    """
+    cached = _load(npz, 1)
+    fixed, _ = fix_left_right_swaps(cached.pose)
+    t = fixed.timestamps
+    world = mark_missing(fixed.world_positions, fixed.visibilities, t)
+    doc = _read_reference(reference, cached)
+    turns = manual_turns(doc)
+    feet = doc.get("right_foot", [])
+    touchdowns = [s["touchdown"] for s in feet if s.get("touchdown") is not None]
+    if not turns or not touchdowns:
+        raise SystemExit(f"erreur : {reference.name} n'a ni lever ni pose du pied droit")
+    lows = sorted(doc.get("hand_low_points", []))
+    start = turns[0].start_pb if turns[0].start_pb is not None else turns[0].liftoff
+    end = max([*touchdowns, *lows])
+    left, right = world[:, LEFT_WRIST], world[:, RIGHT_WRIST]
+    both = np.all(np.isfinite(left), axis=-1) & np.all(np.isfinite(right), axis=-1)
+    window = np.zeros_like(both)
+    window[start : end + 1] = True
+    idx = np.flatnonzero(both & window)
+    if idx.size < 2:
+        raise SystemExit("erreur : moins de deux images avec les deux poignets dans la fenêtre")
+    d = right - left
+    fps = cached.capture_fps
+    ex = round(gap_s / 2.0 * fps)
+    half = round(local_s * fps)
+    err_global: list[float] = []
+    err_local: list[float] = []
+    for i in idx:
+        dist = np.abs(idx - i)
+        far = idx[dist > ex]
+        if far.size:
+            err_global.append(float(np.linalg.norm(d[i] - np.mean(d[far], axis=0))) / 2.0 * 100.0)
+        near = idx[(dist > ex) & (dist <= ex + half)]
+        if near.size:
+            err_local.append(float(np.linalg.norm(d[i] - np.mean(d[near], axis=0))) / 2.0 * 100.0)
+    norm = np.linalg.norm(d[idx], axis=-1) * 100.0
+    share = 100.0 * idx.size / (end - start + 1)
+    print(
+        f"{npz.name} contre {reference.name} : fenêtre {start} → {end}, {idx.size} images à deux "
+        f"poignets ({share:.0f} %) ; |d| médian {np.median(norm):.1f} cm"
+        f" ; voisins à moins de {gap_s / 2 * 1000:.0f} ms écartés"
+    )
+    for label, e in (
+        ("écart moyen global", err_global),
+        (f"écart local {local_s * 1000:.0f} ms", err_local),
+    ):
+        arr = np.asarray(e)
+        if arr.size == 0:
+            print(f"  {label:22s} : aucune image n'a de voisin utilisable")
+            continue
+        within = 100.0 * float(np.mean(arr <= 2.0))
+        print(
+            f"  {label:22s} : erreur sur P_m médiane {np.median(arr):5.1f} cm, "
+            f"p90 {np.percentile(arr, 90):5.1f} cm, part ≤ 2 cm {within:4.0f} % "
+            f"({arr.size} images sur {idx.size})"
+        )
+    return 0
+
+
 # --- main ----------------------------------------------------------------------------------
 
 
@@ -538,6 +616,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--samples", type=int, default=200)
     p.add_argument("--min-visibility", type=float, default=0.9)
     p.add_argument("--repere", choices=("monde", "image"), default="monde")
+    p = sub.add_parser("reconstruction")
+    p.add_argument("npz", type=Path)
+    p.add_argument("--reference", type=Path, required=True)
+    p.add_argument("--local-s", type=float, default=0.10)
+    p.add_argument("--gap-s", type=float, default=0.10)
     p = sub.add_parser("poignets")
     p.add_argument("npz", type=Path)
     p.add_argument("--reference", type=Path, required=True)
@@ -550,6 +633,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.npzs, args.seed, args.samples, args.min_visibility, args.repere
         ),
         "poignets": lambda: run_poignets(args.npz, args.reference),
+        "reconstruction": lambda: run_reconstruction(
+            args.npz, args.reference, args.local_s, args.gap_s
+        ),
     }
     return commands[args.command]()
 

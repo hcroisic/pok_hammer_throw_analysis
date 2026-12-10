@@ -134,7 +134,8 @@ Poses MediaPipe fraîchement extraites : mêmes appuis et mêmes tours qu'au rej
 - **Écart R8 sur la sortie de T07a (à 120 i/s)** : le 1er appui est coupé en deux phases,
   `(739, None)` puis `(None, 777)`, au lieu d'une phase complète à 240 i/s ; `detect_turns` les
   recolle, d'où les mêmes tours. Piste pour l'étudiant (code de T07a, mode APPRENDRE) : à
-  120 i/s, deux zones illisibles touchent cet appui, `(757, 770)` et `(771, 790)`. La seconde
+  120 i/s, deux zones illisibles touchent cet appui, `(757, 770)` (signal d'appui) et `(771, 790)`
+  (poignets). La seconde
   existe déjà à 240 i/s (`(1543, 1580)`) ; seule la première, `(757, 770)` (≈ images 1514–1540 à
   240 i/s, en plein appui), est propre à 120 i/s. Qu'est-ce qui, dans la chaîne, rend ces images
   illisibles à 120 i/s et pas à 240 i/s ?
@@ -246,17 +247,26 @@ Sur `reference-01` (passage 2) : Δ manuel 246 / 242 / 192 ms, détecté 221 / 2
 - Tours 2 et 3 identiques à une image près (8,3 ms à 120 i/s) sur T, Δ, t_simple et t_double ;
   poses 2 sur 2 dans la cible.
 - **Tour 1 dégradé** : l'appui 1 est détecté `(585, None)`, **sans pose** ; le tour 1 perd
-  t_simple, t_double, Δ et phi, et passe `F/T/T`. À 240 i/s, la zone illisible du signal d'appui
-  `(1176, 1252)` se termine 3 images avant la pose détectée (1255) ; à 120 i/s, la même zone
-  `(588, 626)` se termine 1 à 2 images avant la pose attendue (≈ 627). Même famille que la
-  scission du 1er appui de Hindelang à 120 i/s, mais ici avec perte d'un KPI.
-  Piste pour l'étudiant (mode APPRENDRE) : combien d'images valides faut-il **après** une zone
-  illisible pour que T07a puisse dater une pose ? Ce nombre est-il exprimé en secondes ou en
-  images, et que vaut-il à 120 et à 240 i/s ?
-- **Observation sur R3** : à 240 i/s, la zone illisible `(1176, 1252)` couvre 75 des 84 images
-  intérieures de l'appui simple du tour 1 (lever 1170, pose 1255), et le tour reste `F/F/F`.
-  Question pour l'étudiant : R3 doit-il compter les images illisibles du signal d'appui pour
-  t_simple, ou seulement celles des poignets ?
+  t_simple, t_double, Δ et phi, et passe `F/T/T`.
+- **Correction (2026-12-11)** : la première version de ce paragraphe attribuait la zone
+  `(1176, 1252)` au signal d'appui. C'est une zone des **poignets** : la liste « zones
+  illisibles » du rejeu (`TurnDetectionResult.unreadable_intervals`) réunit celles du signal
+  d'appui et celles des points bas. Zones propres à chaque signal autour du tour 1 :
+
+  | Cadence | Signal d'appui | Poignets | Phase d'appui détectée |
+  |---|---|---|---|
+  | 240 i/s | `(1191, 1244)` | `(1176, 1252)` | `(1170, 1255)`, entière |
+  | 120 i/s | `(601, 616)` | `(588, 626)` | `(585, None)`, sans pose ; pose attendue ≈ 626 |
+
+  La zone du signal d'appui tombe **au milieu** de l'appui aux deux cadences, et se termine
+  ~ 11 images (≈ 45 ms à 240 i/s, ≈ 92 ms à 120 i/s) avant la pose. À 240 i/s, la phase la
+  traverse entière ; à 120 i/s, elle s'arrête à la zone et aucune phase ne reprend après.
+  Même famille que Hindelang à 120 i/s : zone d'appui `(757, 770)` au milieu du 1er appui,
+  phase scindée en `(739, None)` + `(None, 777)`. Pistes pour l'étudiant : T07e.
+- **Observation sur R3** : la part de l'appui simple en zone illisible du **signal d'appui**
+  (images strictement intérieures, convention T06) vaut, à 240 i/s, 62 / 48 / 39 % sur la
+  validation, 40 / 38 / 61 % sur `reference-01`, 0 / 0 / 0 % sur Hindelang ; les trois vidéos
+  restent `support_low_confidence = False`. Question pour l'étudiant : T07e.
 
 ### Sensibilité des seuils provisoires (`t09_analyses.py balayage`, trois vidéos)
 
@@ -398,3 +408,69 @@ Suites proposées :
 - Cadrage : précision affichée de Δ_k ; critère « 80 % à partir du 1er tour » à relire avec H6.
 - Entraîneuse : H7 (lever = dernière image de contact ?) et H6 (début du 1er tour), déjà dans la
   liste de l'étudiant.
+
+## Décisions (2026-12-11)
+
+- **Interpolation : option (c).** `MAX_INTERP_GAP_S` reste à 0,10 s pour la détection des
+  événements (T07a, T07b), qui date des instants. En coordonnées image, l'erreur
+  d'interpolation à 100 ms vaut 0,4 % de tibia pour les pieds et 4,7 % pour les poignets, contre
+  une proéminence minimale de 15 % pour un point bas. Les fenêtres de ± 0,1 s autour des points
+  bas ont 100 % d'images avec un poignet, mesuré sur les deux vidéos de Luminy seulement. Pour la vitesse des mains (§6.3) et le rayon
+  (§6.4), les images où un poignet est interpolé (`interpolated[:, 15] | interpolated[:, 16]`)
+  sont mises à NaN avant le filtre de Savitzky-Golay (R1, R2, CA5), et R3 s'applique au taux
+  d'images restantes. Inscrit dans `docs/cadrage.md` (§5, §6.3, §6.4, KPI §9). Mise en œuvre :
+  T07f.
+- **R8 à 120 i/s (T07a)** : hypothèse de l'étudiant : le plancher de 5 images de la fenêtre
+  Savitzky-Golay (`max(5, …)` dans `_savgol_window_len`) vaut 20,8 ms à 240 i/s, sous la fenêtre
+  de 0,03 s, mais 41,7 ms à 120 i/s, au-dessus, et consommerait les images valides juste après la
+  zone illisible. Cette hypothèse reposait sur la zone `(1176, 1252)`, qui est celle des
+  poignets (voir la correction plus haut) : la zone du signal d'appui se termine ~ 92 ms avant la
+  pose à 120 i/s. L'hypothèse est à reprendre, avec un test qui échoue d'abord. Suite : T07e.
+- **R3 sur le signal d'appui** (proposition de l'étudiant) : `support_low_confidence` doit tenir
+  compte des intervalles illisibles du signal d'appui (`SupportDetectionResult.unreadable_intervals`),
+  pas seulement de `both_feet_tracked` ; seuil : plus de 20 % de la fenêtre en zone illisible.
+  **Attention** : appliquée à l'intérieur de l'appui simple, cette règle signalerait les six
+  tours de Luminy (38 à 62 %), dont les poses sont pourtant à ± 2 images. À reprendre dans T07e
+  avant d'écrire le code.
+
+### Mesure complémentaire : P_m reconstruit depuis un seul poignet (R1)
+
+Pour la question Q1 de T07f. Quand un poignet manque au-delà de 100 ms, R1 reconstruit P_m
+depuis l'autre poignet et l'écart moyen observé, et ce point « compte comme interpolé ».
+
+**Méthode.** On mesure sur les images où les deux poignets sont vus (repère monde), avec
+d = D − G. L'erreur **par image sur P_m** vaut |d − d̄| / 2. Pour reproduire un vrai trou de plus
+de 100 ms, d̄ est calculé sans les images à moins de 50 ms de l'image mesurée :
+- **global** : toutes les autres images de la fenêtre ;
+- **local** : les images situées entre 50 et 150 ms de l'image mesurée.
+
+Une première version comptait les voisins à 4 ms et donnait un écart local trop optimiste
+(2 à 3 cm). Elle est corrigée (relecture du 2026-12-11).
+
+```bash
+cd apps/api
+uv run python scripts/t09_analyses.py reconstruction ../../data/t09/PXL_20261207_113512880~2_pose.npz \
+    --reference tests/fixtures/reference/PXL_20261207_113512880~2.json
+uv run python scripts/t09_analyses.py reconstruction ../../data/t09/reference-01_pose.npz \
+    --reference tests/fixtures/reference/reference-01.passage2.json
+uv run python scripts/t09_analyses.py reconstruction ../../data/t09/hindelang-240fps_pose.npz \
+    --reference tests/fixtures/reference/hindelang-240fps.json
+```
+
+| Vidéo | Fenêtre | Images à deux poignets | Global : médiane / p90 / part ≤ 2 cm | Local : médiane / p90 / part ≤ 2 cm |
+|---|---|---|---|---|
+| validation | point bas d'entrée 1071 → dernier point bas 1664 | 249 (42 %) | 4,7 / 13,4 cm / 16 % | 4,0 / 11,1 cm / 11 % |
+| `reference-01` (passage 2) | 996 → 1593 | 194 (32 %) | 3,3 / 12,9 cm / 16 % | 3,7 / 6,7 cm / 20 % |
+| Hindelang | 1er lever 1482 → dernière pose 1877 (pas de point bas manuel) | 96 (24 %) | 10,7 / 15,5 cm / 1 % | 6,3 / 15,8 cm / 6 % |
+
+- **La reconstruction ne tient le plafond de 2 cm sur aucune vidéo**, avec l'écart global comme
+  avec l'écart local : 3 à 11 cm en médiane.
+- Ces chiffres ne se comparent pas directement au masquage. Le masquage donne, pour **un
+  poignet**, le **maximum** de l'erreur sur le trou : 6,6 cm à 100 ms, soit environ 3,3 cm sur
+  P_m. La reconstruction donne une erreur **par image** sur P_m. Même ainsi, elle n'est pas
+  meilleure qu'une interpolation sur 100 ms.
+- L'écart entre les deux poignets de MediaPipe vaut 17 à 23 cm en médiane, plus que la largeur
+  de deux mains sur une poignée. Une part de ces chiffres est donc le bruit de MediaPipe.
+- **Conséquence** : R1 compte le point reconstruit comme interpolé. Avec la règle d'exclusion
+  du 2026-12-11, le cadrage l'exclut donc déjà, et la vitesse ne se calcule que sur 24 à 42 % des
+  images des tours. Toute autre option demande de modifier R1 ou §6.3. À trancher dans T07f, Q1.
