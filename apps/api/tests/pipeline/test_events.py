@@ -1,12 +1,19 @@
+from typing import Literal
+
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
 from hammer.pipeline.events import (
+    HandLowPoint,
+    LowPointDetectionResult,
+    SingleSupportPhase,
+    SupportDetectionResult,
     UnreadableInterval,
     _estimate_pre_liftoff_level,
     detect_hand_low_points,
     detect_single_support_phases,
+    detect_turns,
 )
 
 # Indices MediaPipe Pose utilisés par T07a
@@ -1693,3 +1700,846 @@ def test_detect_hand_low_points_single_frame_video_is_unreadable_ca5() -> None:
             duration_s=0.0,
         )
     ]
+
+
+def _make_low_point(
+    frame: int,
+    fps: float = 240.0,
+    *,
+    prominence_tibia: float = 0.40,
+    wrist_source: Literal["both", "single"] = "both",
+    has_interpolated_window: bool = False,
+) -> HandLowPoint:
+    """Construit un HandLowPoint synthétique pour les tests unitaires de detect_turns."""
+    return HandLowPoint(
+        frame=frame,
+        time_s=frame / fps,
+        prominence_tibia=prominence_tibia,
+        wrist_source=wrist_source,
+        has_interpolated_window=has_interpolated_window,
+    )
+
+
+def _make_support_phase(
+    liftoff_frame: int | None,
+    touchdown_frame: int | None,
+    peak_frame: int,
+    fps: float = 240.0,
+    *,
+    has_interpolated_boundary: bool = False,
+    has_internal_gap: bool = False,
+) -> SingleSupportPhase:
+    """Construit une SingleSupportPhase synthétique pour les tests unitaires de detect_turns."""
+    liftoff_t = liftoff_frame / fps if liftoff_frame is not None else None
+    touchdown_t = touchdown_frame / fps if touchdown_frame is not None else None
+    duration_s = (
+        touchdown_t - liftoff_t if liftoff_t is not None and touchdown_t is not None else None
+    )
+    return SingleSupportPhase(
+        liftoff_frame=liftoff_frame,
+        touchdown_frame=touchdown_frame,
+        liftoff_time_s=liftoff_t,
+        touchdown_time_s=touchdown_t,
+        duration_s=duration_s,
+        peak_frame=peak_frame,
+        peak_time_s=peak_frame / fps,
+        lifted_label="right",
+        label_consistent=True,
+        has_interpolated_boundary=has_interpolated_boundary,
+        has_internal_gap=has_internal_gap,
+    )
+
+
+def test_detect_turns_nominal_three_turns_and_end_to_end_ca9() -> None:
+    """3 tours complets à 240 i/s + vrai test CA9 de bout en bout (pied droit synthétique
+    posé 40 ms avant le point bas passé par T07a -> T07b -> T07c : Δ = 40 ms ± 1 image)."""
+    fps = 240.0
+    image_size = (432, 320)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        800, fps=fps, image_size=image_size, tibia_px=50.0
+    )
+    # 3 tours de 0,80 s (192 img) : points bas en 100, 292, 484, 676
+    for center in (100, 292, 484, 676):
+        _add_wrist_low_bump(positions, center=center, half_width=35, depth_px=25.0)
+    # Tour 1 : lever 160, pose 240 ; Tour 2 : lever 352, pose 432 ;
+    # Tour 3 (CA9) : lever 586, pose 666 (10 img = 41,67 ms avant 676 -> 40 ms ± 1/240 s)
+    _add_lift_bump(positions, 160, 240, height_px=25.0, image_height=image_size[1])
+    _add_lift_bump(positions, 352, 432, height_px=25.0, image_height=image_size[1])
+    _add_lift_bump(positions, 586, 666, height_px=25.0, image_height=image_size[1])
+
+    support_res = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+    low_point_res = detect_hand_low_points(positions, timestamps, interpolated, image_size)
+    result = detect_turns(support_res, low_point_res, positions, timestamps, interpolated)
+
+    assert len(result.turns) == 3
+    t1, t2, t3 = result.turns
+    assert t1.turn_index == 1
+    assert t1.duration_s == pytest.approx(192.0 / fps, abs=1.0 / fps)
+    assert t1.single_support_s == pytest.approx(80.0 / fps, abs=2.0 / fps)
+    assert t1.double_support_s == pytest.approx(112.0 / fps, abs=2.0 / fps)
+    assert t1.delta_s == pytest.approx(52.0 / fps, abs=2.0 / fps)
+    assert t1.phi_ratio == pytest.approx(52.0 / 192.0, abs=0.015)
+
+    # CA9 : 40 ms ± 1 image (1/240 s)
+    assert t3.delta_s == pytest.approx(0.040, abs=1.0 / fps)
+    assert t3.double_support_s is None
+    assert all(not t.duration_low_confidence for t in result.turns)
+    assert all(not t.support_low_confidence for t in result.turns)
+    assert all(not t.delta_low_confidence for t in result.turns)
+
+
+def test_detect_turns_entry_gap_boundary_on_normal_cycle() -> None:
+    """Seuil d'entrée 0,75 s sur un cycle normal (<= 1,30 s) : accepté à 0,70 s, rejeté à 0,80 s
+    (et moulinets antérieurs exclus)."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(900, fps=fps)
+
+    # 1. Moulinet en 50, point bas d'entrée en 200 à 0,70 s (168 img) du 1er lever (368) -> accepté
+    lp_ok = [_make_low_point(50, fps), _make_low_point(200, fps), _make_low_point(440, fps)]
+    phases = [_make_support_phase(368, 420, 394, fps)]
+    res_ok = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=lp_ok, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+    assert len(res_ok.turns) == 1
+    assert res_ok.turns[0].start_low_point == lp_ok[1]
+    assert res_ok.turns[0].duration_s == pytest.approx(240.0 / fps)
+
+    # 2. Point bas à 0,80 s (> 0,75 s) du 1er lever (392), cycle 1,10 s <= 1,30 s -> rejeté
+    lp_far = [_make_low_point(200, fps), _make_low_point(464, fps)]
+    phases_far = [_make_support_phase(392, 444, 418, fps)]
+    res_far = detect_turns(
+        SupportDetectionResult(phases=phases_far, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=lp_far, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+    assert len(res_far.turns) == 1
+    assert res_far.turns[0].start_low_point is None
+    assert res_far.turns[0].end_low_point == lp_far[1]
+    assert res_far.turns[0].duration_s is None
+    assert res_far.turns[0].phi_ratio is None
+    assert res_far.turns[0].duration_low_confidence is True
+    assert res_far.turns[0].delta_low_confidence is False
+
+
+def test_detect_turns_constat_1_single_phase_in_long_span_has_no_super_turn() -> None:
+    """Constat 1 : point bas intermédiaire masqué (cycle de 1,40 s > 1,30 s) avec 1 seule phase
+    ne crée pas de super-tour fiable (duration_s None, duration_low_confidence True)."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(700, fps=fps)
+    # 100 -> 436 = 336 img = 1,40 s ; phase (256..336) à 0,65 s de 100 et 0,75 s de 436
+    low_points = [_make_low_point(100, fps), _make_low_point(436, fps)]
+    phases = [_make_support_phase(256, 336, 296, fps)]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 1
+    t = result.turns[0]
+    assert t.duration_s is None
+    assert t.phi_ratio is None
+    assert t.duration_low_confidence is True
+
+
+def test_detect_turns_constat_2_empty_cycle_preserves_turn_count_and_breaks_double_support() -> (
+    None
+):
+    """Constat 2 : si T07a rate la phase du cycle 2 sans zone illisible, 3 tours sont émis,
+    le tour 3 garde l'index 3 et double_support_s du tour 1 vaut None (pas 1,27 s)."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(800, fps=fps)
+    low_points = [
+        _make_low_point(100, fps),
+        _make_low_point(292, fps),
+        _make_low_point(484, fps),
+        _make_low_point(676, fps),
+    ]
+    phases = [
+        _make_support_phase(160, 240, 200, fps),
+        _make_support_phase(544, 624, 584, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 3
+    assert [t.turn_index for t in result.turns] == [1, 2, 3]
+    assert result.turns[0].double_support_s is None
+    assert result.turns[1].support_phase is None
+    assert result.turns[1].duration_s == pytest.approx(192.0 / fps)
+    assert result.turns[1].support_low_confidence is True
+    assert result.turns[1].delta_low_confidence is True
+    assert result.turns[1].duration_low_confidence is False
+    assert result.turns[2].delta_s == pytest.approx(52.0 / fps)
+
+
+def test_detect_turns_constat_3_two_phases_before_first_low_point_do_not_share_closure() -> None:
+    """Constat 3 : deux phases avant le 1er point bas détecté ne se ferment pas sur le même
+    point bas (la 1re a end_low_point=None et delta_low_confidence=True)."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(700, fps=fps)
+    low_points = [_make_low_point(484, fps)]
+    phases = [
+        _make_support_phase(200, 280, 240, fps),
+        _make_support_phase(352, 432, 392, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 2
+    assert result.turns[0].end_low_point is None
+    assert result.turns[0].delta_s is None
+    assert result.turns[0].delta_low_confidence is True
+    assert result.turns[1].end_low_point == low_points[0]
+    assert result.turns[1].delta_s == pytest.approx(52.0 / fps)
+    assert result.turns[1].delta_low_confidence is False
+
+
+def test_detect_turns_constat_4_two_fast_turns_in_short_span_emit_both_turns() -> None:
+    """Constat 4 : deux tours rapides de 0,55 s (1,10 s < 1,30 s) avec point bas intermédiaire
+    masqué (2 levers dans le même cycle) émettent les 2 tours sans jeter de phase."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(500, fps=fps)
+    # 100 -> 364 = 264 img = 1,10 s (< 1,30 s), avec 2 appuis (140..190 et 272..322)
+    low_points = [_make_low_point(100, fps), _make_low_point(364, fps)]
+    phases = [
+        _make_support_phase(140, 190, 165, fps),
+        _make_support_phase(272, 322, 297, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 2
+    assert result.turns[0].start_low_point == low_points[0]
+    assert result.turns[0].end_low_point is None
+    assert result.turns[0].duration_s is None
+    assert result.turns[1].start_low_point is None
+    assert result.turns[1].end_low_point == low_points[1]
+    assert result.turns[1].delta_s == pytest.approx(42.0 / fps)
+
+
+def test_detect_turns_constat_8_and_hindelang_without_low_points() -> None:
+    """Constat 8 + chemin Hindelang (aucun point bas) : deux fragments coupés par un trou interne
+    (lever, None) + (None, pose) sont regroupés en 1 tour, et unreadable_intervals est fusionné."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(600, fps=fps)
+    phases = [
+        _make_support_phase(100, None, 130, fps),
+        _make_support_phase(None, 180, 155, fps),
+        _make_support_phase(290, 360, 325, fps),
+    ]
+    iv_foot = UnreadableInterval(135, 150, 135.0 / fps, 150.0 / fps, 15.0 / fps)
+    iv_wrist = UnreadableInterval(145, 220, 145.0 / fps, 220.0 / fps, 75.0 / fps)
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[iv_foot]),
+        LowPointDetectionResult(low_points=[], unreadable_intervals=[iv_wrist]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 2
+    assert result.turns[0].single_support_s == pytest.approx(80.0 / fps)
+    assert result.turns[0].double_support_s == pytest.approx(110.0 / fps)
+    assert result.turns[0].duration_low_confidence is True
+    assert result.turns[0].delta_low_confidence is True
+    assert result.turns[1].double_support_s is None
+    assert len(result.unreadable_intervals) == 1
+    assert result.unreadable_intervals[0].start_frame == 135
+    assert result.unreadable_intervals[0].end_frame == 220
+
+
+def test_detect_turns_trailing_phases_after_last_low_point() -> None:
+    """Branche phases suivant le dernier point bas : le 1er tour suivant s'ouvre sur last_lp
+    avec end_low_point=None, et le suivant a start_low_point=None."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(700, fps=fps)
+    low_points = [_make_low_point(100, fps)]
+    phases = [
+        _make_support_phase(160, 240, 200, fps),
+        _make_support_phase(352, 432, 392, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 2
+    assert result.turns[0].start_low_point == low_points[0]
+    assert result.turns[0].end_low_point is None
+    assert result.turns[0].double_support_s == pytest.approx(112.0 / fps)
+    assert result.turns[1].start_low_point is None
+    assert result.turns[1].end_low_point is None
+
+
+def test_detect_turns_h12_closure_vs_nearest_and_late_touchdown() -> None:
+    """H12 : utilise toujours le point bas de clôture (pas le plus proche à l'ouverture),
+    et donne Δ < 0 sans saut de +T_k quand une pose tombe après le point bas de clôture."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(700, fps=fps)
+    low_points = [_make_low_point(100, fps), _make_low_point(292, fps), _make_low_point(484, fps)]
+    # Tour 1 : pose en 184 (à 0,35 s de 100 < 0,45 s de 292) -> Δ_1 = +0,45 s (clôture, pas -0,35 s)
+    # Tour 2 : pose tardive en 490 (6 img après 484) -> Δ_2 = -6 / 240 s
+    phases = [
+        _make_support_phase(120, 184, 152, fps),
+        _make_support_phase(360, 490, 425, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert result.turns[0].delta_s == pytest.approx((292.0 - 184.0) / fps)
+    assert result.turns[1].delta_s == pytest.approx(-6.0 / fps)
+    assert result.turns[1].phi_ratio == pytest.approx(-6.0 / 192.0)
+
+
+def test_detect_turns_ca5_mid_support_occlusion_and_r3_thresholds() -> None:
+    """CA5 (durée ~342 ms à 240 i/s = 82 img) + R3 : masque au milieu de l'appui lève support
+    sans lever delta ; masque local sur la pose lève delta_low_confidence ; frontière 0,80."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(800, fps=fps)
+    low_points = [_make_low_point(100, fps), _make_low_point(340, fps), _make_low_point(580, fps)]
+    # Tour 1 : appui 150..270 (120 img = 0,50 s), masque complet de 82 img (168..249 = 342 ms)
+    # Tour 2 : appui 390..510, masque local autour de la pose 510 (508..512) -> delta_low_conf True
+    phases = [
+        _make_support_phase(150, 270, 210, fps),
+        _make_support_phase(390, 510, 450, fps),
+    ]
+    positions[168:250, :, :] = np.nan
+    positions[508:513, [LEFT_HEEL, RIGHT_HEEL, LEFT_FOOT_INDEX, RIGHT_FOOT_INDEX], :] = np.nan
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    t1, t2 = result.turns
+    assert t1.support_low_confidence is True
+    assert t1.duration_low_confidence is False
+    assert t1.delta_low_confidence is False
+    assert t2.delta_low_confidence is True
+
+
+def test_detect_turns_selects_primary_phase_r1_r8_and_validation() -> None:
+    """Sélection de la phase complète face à un fragment court, propagation R1, invariance R8
+    (120 vs 240 i/s) et validation ValueError des paramètres."""
+    pos_240, ts_240, interp_240 = _make_standing_sequence(700, fps=240.0)
+    lp_240 = [
+        _make_low_point(100, 240.0),
+        _make_low_point(292, 240.0, has_interpolated_window=True),
+        _make_low_point(484, 240.0),
+    ]
+    # Fragment court (110..None) + phase complète (160..240) dans le même cycle
+    ph_240 = [
+        _make_support_phase(110, None, 120, 240.0),
+        _make_support_phase(160, 240, 200, 240.0),
+        _make_support_phase(352, 432, 392, 240.0),
+    ]
+
+    pos_120, ts_120, interp_120 = _make_standing_sequence(350, fps=120.0)
+    lp_120 = [
+        _make_low_point(50, 120.0),
+        _make_low_point(146, 120.0, has_interpolated_window=True),
+        _make_low_point(242, 120.0),
+    ]
+    ph_120 = [
+        _make_support_phase(80, 120, 100, 120.0),
+        _make_support_phase(176, 216, 196, 120.0),
+    ]
+
+    res_240 = detect_turns(
+        SupportDetectionResult(phases=ph_240, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=lp_240, unreadable_intervals=[]),
+        pos_240,
+        ts_240,
+        interp_240,
+    )
+    res_120 = detect_turns(
+        SupportDetectionResult(phases=ph_120, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=lp_120, unreadable_intervals=[]),
+        pos_120,
+        ts_120,
+        interp_120,
+    )
+
+    assert len(res_240.turns) == 2
+    assert res_240.turns[0].single_support_s == pytest.approx(80.0 / 240.0)
+    assert res_240.turns[0].has_interpolated_event is True
+    for t_120, t_240 in zip(res_120.turns, res_240.turns, strict=True):
+        assert t_120.duration_s == pytest.approx(t_240.duration_s)
+        assert t_120.delta_s == pytest.approx(t_240.delta_s)
+        assert t_120.phi_ratio == pytest.approx(t_240.phi_ratio)
+
+    with pytest.raises(ValueError, match="max_entry_gap_s"):
+        detect_turns(
+            SupportDetectionResult(phases=[], unreadable_intervals=[]),
+            LowPointDetectionResult(low_points=[], unreadable_intervals=[]),
+            pos_240,
+            ts_240,
+            interp_240,
+            max_entry_gap_s=0.0,
+        )
+    with pytest.raises(ValueError, match="max_turn_duration_s"):
+        detect_turns(
+            SupportDetectionResult(phases=[], unreadable_intervals=[]),
+            LowPointDetectionResult(low_points=[], unreadable_intervals=[]),
+            pos_240,
+            ts_240,
+            interp_240,
+            max_turn_duration_s=-1.0,
+        )
+    with pytest.raises(ValueError, match="min_reliable_ratio"):
+        detect_turns(
+            SupportDetectionResult(phases=[], unreadable_intervals=[]),
+            LowPointDetectionResult(low_points=[], unreadable_intervals=[]),
+            pos_240,
+            ts_240,
+            interp_240,
+            min_reliable_ratio=1.5,
+        )
+
+
+def test_detect_turns_constats_1_2_do_not_bridge_double_support_across_missed_turn() -> None:
+    """Constats 1 & 2 : si un point bas ET un appui sont ratés (double appui apparent 1,27 s)
+    ou si un pas d'entrée parasite précède le 1er vrai appui (3,54 s), t_double vaut None."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(1400, fps=fps)
+
+    # Cas A : pas parasite en 50..80 (duration 30 img), puis vrais tours en 900 -> 1092 -> 1284
+    lp_a = [_make_low_point(900, fps), _make_low_point(1092, fps), _make_low_point(1284, fps)]
+    ph_a = [
+        _make_support_phase(50, 80, 65, fps),
+        _make_support_phase(960, 1040, 1000, fps),
+        _make_support_phase(1152, 1232, 1192, fps),
+    ]
+    res_a = detect_turns(
+        SupportDetectionResult(phases=ph_a, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=lp_a, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+    assert len(res_a.turns) == 2
+    assert res_a.turns[0].double_support_s == pytest.approx((1152.0 - 1040.0) / fps)
+    assert res_a.turns[1].double_support_s is None
+
+    # Cas B : point bas 292 ET appui 2 ratés -> t_double apparent = (544 - 240) / 240 = 1,267 s
+    lp_b = [_make_low_point(100, fps), _make_low_point(484, fps), _make_low_point(676, fps)]
+    ph_b = [
+        _make_support_phase(160, 240, 200, fps),
+        _make_support_phase(544, 624, 584, fps),
+    ]
+    res_b = detect_turns(
+        SupportDetectionResult(phases=ph_b, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=lp_b, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+    assert res_b.turns[0].double_support_s is None
+
+
+def test_detect_turns_constat_2_does_not_merge_fragments_across_low_point_or_long_span() -> None:
+    """Constat 2 : deux fragments (lever, None) + (None, pose) séparés par un point bas ou
+    durant > 0,65 s (ex. 1,13 s) ne sont pas fusionnés en un faux appui de 1,13 s."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(700, fps=fps)
+    low_points = [_make_low_point(100, fps), _make_low_point(292, fps), _make_low_point(484, fps)]
+    # Fragment 1 en 160 (tour 1), point bas en 292, fragment 2 pose en 432 (tour 2)
+    # : écart total de 272 img (1,13 s > 0,65 s)
+    phases = [
+        _make_support_phase(160, None, 200, fps),
+        _make_support_phase(None, 432, 392, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 2
+    assert result.turns[0].single_support_s is None
+    assert result.turns[1].single_support_s is None
+    assert result.turns[1].delta_s == pytest.approx((484.0 - 432.0) / fps)
+
+
+def test_detect_turns_constat_3_long_span_checks_compatibility_before_proximity() -> None:
+    """Constat 3 : sur un cycle > 1,30 s au 1er tour où dist_start = 0,85 s (> 0,75 s d'entrée)
+    mais dist_end = 0,95 s (<= 1,30 s), la borne de fin est conservée (Δ non perdu)."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(700, fps=fps)
+    # 100 -> 532 = 432 img = 1,80 s (> 1,30 s) ; lever en 304 (0,85 s après 100, 0,95 s avant 532)
+    low_points = [_make_low_point(100, fps), _make_low_point(532, fps)]
+    phases = [_make_support_phase(304, 384, 344, fps)]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 1
+    assert result.turns[0].start_low_point is None
+    assert result.turns[0].end_low_point == low_points[1]
+    assert result.turns[0].delta_s == pytest.approx((532.0 - 384.0) / fps)
+    assert result.turns[0].delta_low_confidence is False
+
+
+def test_detect_turns_constat_4_ignores_windup_step_and_post_release_recovery_step() -> None:
+    """Constat 4 : un pas d'ajustement avant deux cycles vides de moulinets et un pas de
+    récupération après le lâcher (> 0,75 s après le dernier point bas) ne créent pas de tours."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(1400, fps=fps)
+    # 50..242 : pas parasite pendant moulinet ; 242..434 et 434..626 : 2 cycles vides moulinet ;
+    # 626 -> 818 -> 1010 : 2 vrais tours ; 1200..1260 : pas de récupération (0,79 s > 0,75 s)
+    low_points = [
+        _make_low_point(50, fps),
+        _make_low_point(242, fps),
+        _make_low_point(434, fps),
+        _make_low_point(626, fps),
+        _make_low_point(818, fps),
+        _make_low_point(1010, fps),
+    ]
+    phases = [
+        _make_support_phase(110, 170, 140, fps),
+        _make_support_phase(686, 766, 726, fps),
+        _make_support_phase(878, 958, 918, fps),
+        _make_support_phase(1200, 1260, 1230, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 2
+    assert result.turns[0].start_low_point == low_points[3]
+    assert result.turns[1].end_low_point == low_points[5]
+
+
+def test_detect_turns_ca5_342ms_mask_anywhere_in_turn_flags_low_confidence() -> None:
+    """Constat 5 (CA5) : un masquage complet de 342 ms (82 img à 240 i/s) placé en double appui
+    (loin d'un appui réaliste de 0,33 s et des points bas) lève support_low_confidence."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(700, fps=fps)
+    low_points = [_make_low_point(100, fps), _make_low_point(292, fps), _make_low_point(484, fps)]
+    # Tour 1 : 100 -> 292 (0,80 s), appui réaliste 120..200 (0,33 s), masque 82 img en 205..286
+    phases = [
+        _make_support_phase(120, 200, 160, fps),
+        _make_support_phase(352, 432, 392, fps),
+    ]
+    positions[205:287, :, :] = np.nan
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert result.turns[0].support_low_confidence is True
+    assert result.turns[0].low_confidence is True
+
+
+def test_detect_turns_hindelang_with_distant_windup_low_points() -> None:
+    """Vrai scénario Hindelang : deux points bas avant les tours (659, 1048) suivis de 3 appuis
+    enchaînés 1,80 s (> 0,75 s) après 1048 -> 3 tours à bornes None (pas 0 tour)."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(2100, fps=fps)
+    low_points = [_make_low_point(659, fps), _make_low_point(1048, fps)]
+    phases = [
+        _make_support_phase(1479, 1554, 1516, fps),
+        _make_support_phase(1669, 1736, 1702, fps),
+        _make_support_phase(1815, 1880, 1847, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 3
+    assert all(t.start_low_point is None and t.end_low_point is None for t in result.turns)
+    assert [t.single_support_s for t in result.turns] == pytest.approx(
+        [75.0 / fps, 67.0 / fps, 65.0 / fps]
+    )
+    assert result.turns[0].double_support_s == pytest.approx(115.0 / fps)
+    assert result.turns[1].double_support_s == pytest.approx(79.0 / fps)
+    assert result.turns[2].double_support_s is None
+    assert all(
+        t.duration_low_confidence and not t.support_low_confidence and t.delta_low_confidence
+        for t in result.turns
+    )
+
+
+def test_detect_turns_reviewer_a_missed_second_turn_keeps_all_four_turns() -> None:
+    """Point A : 4 tours [lp_0..lp_4] où T07a rate l'appui du tour 2 -> conserve les 4 tours."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(1000, fps=fps)
+    low_points = [_make_low_point(100 + 192 * i, fps) for i in range(5)]
+    phases = [
+        _make_support_phase(160, 240, 200, fps),
+        _make_support_phase(544, 624, 584, fps),
+        _make_support_phase(736, 816, 776, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 4
+    assert [t.turn_index for t in result.turns] == [1, 2, 3, 4]
+    assert result.turns[0].support_phase == phases[0]
+    assert result.turns[1].support_phase is None
+    assert result.turns[1].support_low_confidence is True
+    assert result.turns[2].support_phase == phases[1]
+    assert result.turns[3].support_phase == phases[2]
+
+
+def test_detect_turns_reviewer_b_pre_low_point_adjustment_step_does_not_open_windups() -> None:
+    """Point B : un pas d'ajustement avant le 1er point bas suivi de 2 cycles vides de moulinets
+    et de 2 vrais tours ne produit que les 2 vrais tours (pas 5 tours)."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(1100, fps=fps)
+    low_points = [_make_low_point(200 + 192 * i, fps) for i in range(5)]
+    phases = [
+        _make_support_phase(120, 170, 145, fps),
+        _make_support_phase(644, 724, 684, fps),
+        _make_support_phase(836, 916, 876, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 2
+    assert result.turns[0].start_low_point == low_points[2]
+    assert result.turns[1].end_low_point == low_points[4]
+
+
+def test_detect_turns_reviewer_c_post_release_recovery_step_excluded() -> None:
+    """Point C : après 2 tours fermés et poignets lisibles, un pas de récupération 0,60 s après
+    la dernière pose est exclu (2 tours, turns[1].double_support_s is None)."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(800, fps=fps)
+    low_points = [_make_low_point(100, fps), _make_low_point(292, fps), _make_low_point(484, fps)]
+    phases = [
+        _make_support_phase(160, 240, 200, fps),
+        _make_support_phase(352, 432, 392, fps),
+        _make_support_phase(576, 636, 606, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 2
+    assert result.turns[1].double_support_s is None
+
+
+def test_detect_turns_reviewer_d_three_chained_phases_before_first_low_point() -> None:
+    """Point D : un point bas en 700 précédé de 3 appuis enchaînés produit 3 tours."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(800, fps=fps)
+    low_points = [_make_low_point(700, fps)]
+    phases = [
+        _make_support_phase(160, 240, 200, fps),
+        _make_support_phase(352, 432, 392, fps),
+        _make_support_phase(544, 624, 584, fps),
+    ]
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 3
+    assert result.turns[0].end_low_point is None
+    assert result.turns[1].end_low_point is None
+    assert result.turns[2].end_low_point == low_points[0]
+
+
+def test_detect_turns_ca5_mask_in_last_turn_double_support_without_low_points() -> None:
+    """Mineur CA5 : sur un tour sans point bas, un masquage de 342 ms (82 img à 240 i/s)
+    pendant le double appui du dernier tour lève support_low_confidence."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(600, fps=fps)
+    phases = [
+        _make_support_phase(100, 180, 140, fps),
+        _make_support_phase(290, 370, 330, fps),
+    ]
+    positions[380:462, :, :] = np.nan
+
+    result = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=[], unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 2
+    assert result.turns[1].support_low_confidence is True
+
+
+def test_detect_turns_pre_low_points_with_trailing_lp_and_missed_support() -> None:
+    """Relecture 3 (ajout d'un point bas) : 3 appuis avant lp_0 + 1 point bas post-lâcher
+    donnent 3 tours (pas 0) ; 4 tours avant lp_0 avec 1 appui raté donnent 4 tours (pas 1)."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(1100, fps=fps)
+
+    # Sous-cas 1 : 3 appuis avant 700 + point bas post-lâcher en 892 -> 3 tours
+    res_trailing_lp = detect_turns(
+        SupportDetectionResult(
+            phases=[
+                _make_support_phase(160, 240, 200, fps),
+                _make_support_phase(352, 432, 392, fps),
+                _make_support_phase(544, 624, 584, fps),
+            ],
+            unreadable_intervals=[],
+        ),
+        LowPointDetectionResult(
+            low_points=[_make_low_point(700, fps), _make_low_point(892, fps)],
+            unreadable_intervals=[],
+        ),
+        positions,
+        timestamps,
+        interpolated,
+    )
+    assert len(res_trailing_lp.turns) == 3
+    assert res_trailing_lp.turns[2].end_low_point is not None
+    assert res_trailing_lp.turns[2].end_low_point.frame == 700
+
+    # Sous-cas 2 : 4 tours avant 900 avec appui 2 raté par T07a -> 4 tours (dont tour 2 vide)
+    res_missed = detect_turns(
+        SupportDetectionResult(
+            phases=[
+                _make_support_phase(160, 240, 200, fps),
+                _make_support_phase(544, 624, 584, fps),
+                _make_support_phase(736, 816, 776, fps),
+            ],
+            unreadable_intervals=[],
+        ),
+        LowPointDetectionResult(low_points=[_make_low_point(900, fps)], unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+    assert len(res_missed.turns) == 4
+    assert res_missed.turns[1].support_phase is None
+    assert res_missed.turns[1].support_low_confidence is True
+
+
+def test_detect_turns_ignores_trailing_empty_cycle_and_chained_recovery_steps() -> None:
+    """Relecture 3 : un cycle vide après le lâcher ne crée pas de tour fantôme, et deux pas
+    de récupération enchaînés après des tours fermés (poignets lisibles) sont exclus."""
+    fps = 240.0
+    positions, timestamps, interpolated = _make_standing_sequence(1000, fps=fps)
+
+    # Sous-cas 1 : cycle vide [484, 676] après 2 vrais tours -> 2 tours (pas 3)
+    res_empty_tail = detect_turns(
+        SupportDetectionResult(
+            phases=[
+                _make_support_phase(160, 240, 200, fps),
+                _make_support_phase(352, 432, 392, fps),
+            ],
+            unreadable_intervals=[],
+        ),
+        LowPointDetectionResult(
+            low_points=[_make_low_point(i, fps) for i in (100, 292, 484, 676)],
+            unreadable_intervals=[],
+        ),
+        positions,
+        timestamps,
+        interpolated,
+    )
+    assert len(res_empty_tail.turns) == 2
+
+    # Sous-cas 2 : 2 pas de récupération enchaînés (576..636 et 720..780) après 2 tours fermés
+    res_two_recovery = detect_turns(
+        SupportDetectionResult(
+            phases=[
+                _make_support_phase(160, 240, 200, fps),
+                _make_support_phase(352, 432, 392, fps),
+                _make_support_phase(576, 636, 606, fps),
+                _make_support_phase(720, 780, 750, fps),
+            ],
+            unreadable_intervals=[],
+        ),
+        LowPointDetectionResult(
+            low_points=[_make_low_point(i, fps) for i in (100, 292, 484)],
+            unreadable_intervals=[],
+        ),
+        positions,
+        timestamps,
+        interpolated,
+    )
+    assert len(res_two_recovery.turns) == 2
+    assert res_two_recovery.turns[1].double_support_s is None

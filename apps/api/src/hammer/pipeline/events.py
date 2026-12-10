@@ -24,6 +24,10 @@ from hammer.pipeline.config import (
     SUPPORT_MIN_PRE_LIFTOFF_SAMPLES,
     SUPPORT_PRE_LIFTOFF_WINDOW_S,
     SUPPORT_SAVGOL_WINDOW_S,
+    TURN_MAX_DURATION_S,
+    TURN_MAX_ENTRY_GAP_S,
+    TURN_MAX_SINGLE_SUPPORT_S,
+    TURN_MIN_RELIABLE_RATIO,
 )
 from hammer.pipeline.pose import validate_positions_and_timestamps
 
@@ -98,6 +102,40 @@ class LowPointDetectionResult:
     """Résultat de la détection des points bas des mains et des zones illisibles."""
 
     low_points: list[HandLowPoint]
+    unreadable_intervals: list[UnreadableInterval]
+
+
+@dataclass(frozen=True)
+class TurnMetrics:
+    """Métriques temporelles et phasiques d'un tour k délimité par [t_PB_{k-1}, t_PB_k]."""
+
+    turn_index: int
+    start_low_point: HandLowPoint | None
+    end_low_point: HandLowPoint | None
+    support_phase: SingleSupportPhase | None
+    duration_s: float | None
+    single_support_s: float | None
+    double_support_s: float | None
+    delta_s: float | None
+    phi_ratio: float | None
+    duration_low_confidence: bool
+    support_low_confidence: bool
+    delta_low_confidence: bool
+    has_interpolated_event: bool
+
+    @property
+    def low_confidence(self) -> bool:
+        """Vrai si au moins une métrique du tour est à faible confiance (R3/CA5)."""
+        return (
+            self.duration_low_confidence or self.support_low_confidence or self.delta_low_confidence
+        )
+
+
+@dataclass(frozen=True)
+class TurnDetectionResult:
+    """Résultat du découpage en tours et des métriques T07c."""
+
+    turns: list[TurnMetrics]
     unreadable_intervals: list[UnreadableInterval]
 
 
@@ -1116,3 +1154,573 @@ def detect_hand_low_points(
     ]
 
     return LowPointDetectionResult(low_points=low_points, unreadable_intervals=unreadable_intervals)
+
+
+def _merge_unreadable_intervals(
+    support_intervals: list[UnreadableInterval],
+    low_point_intervals: list[UnreadableInterval],
+    timestamps: NDArray[np.float64],
+) -> list[UnreadableInterval]:
+    """Fusionne les intervalles illisibles des pieds et des poignets triés par image."""
+    combined = sorted(
+        [*support_intervals, *low_point_intervals],
+        key=lambda iv: (iv.start_frame, iv.end_frame),
+    )
+    if not combined:
+        return []
+
+    merged: list[UnreadableInterval] = [combined[0]]
+    for iv in combined[1:]:
+        prev = merged[-1]
+        if iv.start_frame <= prev.end_frame:
+            end_frame = max(prev.end_frame, iv.end_frame)
+            start_t = (
+                float(timestamps[prev.start_frame]) if timestamps.size > 0 else prev.start_time_s
+            )
+            end_t = (
+                float(timestamps[end_frame])
+                if timestamps.size > 0
+                else max(prev.end_time_s, iv.end_time_s)
+            )
+            merged[-1] = UnreadableInterval(
+                start_frame=prev.start_frame,
+                end_frame=end_frame,
+                start_time_s=start_t,
+                end_time_s=end_t,
+                duration_s=end_t - start_t,
+            )
+        else:
+            merged.append(iv)
+    return merged
+
+
+def _phase_anchor_time(phase: SingleSupportPhase) -> float:
+    """Instant de rattachement d'une phase au tour : lever, ou pic en repli si lever None."""
+    return phase.liftoff_time_s if phase.liftoff_time_s is not None else phase.peak_time_s
+
+
+def _group_support_events(
+    phases: list[SingleSupportPhase],
+    low_points: list[HandLowPoint],
+    max_single_support_s: float,
+) -> list[SingleSupportPhase]:
+    """Regroupe les fragments consécutifs (lever, None) + (None, pose) d'un même appui."""
+    if not phases:
+        return []
+
+    ordered = sorted(phases, key=_phase_anchor_time)
+    grouped: list[SingleSupportPhase] = [ordered[0]]
+    for phase in ordered[1:]:
+        prev = grouped[-1]
+        if (
+            prev.liftoff_frame is not None
+            and prev.touchdown_frame is None
+            and phase.liftoff_frame is None
+            and phase.touchdown_frame is not None
+            and prev.lifted_label == phase.lifted_label
+            and prev.liftoff_time_s is not None
+            and phase.touchdown_time_s is not None
+            and 0.0 < (phase.touchdown_time_s - prev.liftoff_time_s) <= max_single_support_s
+            and not any(
+                prev.liftoff_time_s < lp.time_s < phase.touchdown_time_s for lp in low_points
+            )
+        ):
+            grouped[-1] = SingleSupportPhase(
+                liftoff_frame=prev.liftoff_frame,
+                touchdown_frame=phase.touchdown_frame,
+                liftoff_time_s=prev.liftoff_time_s,
+                touchdown_time_s=phase.touchdown_time_s,
+                duration_s=phase.touchdown_time_s - prev.liftoff_time_s,
+                peak_frame=prev.peak_frame,
+                peak_time_s=prev.peak_time_s,
+                lifted_label=prev.lifted_label,
+                label_consistent=prev.label_consistent and phase.label_consistent,
+                has_interpolated_boundary=(
+                    prev.has_interpolated_boundary or phase.has_interpolated_boundary
+                ),
+                has_internal_gap=True,
+            )
+        else:
+            grouped.append(phase)
+    return grouped
+
+
+def _select_primary_phase(phases: list[SingleSupportPhase]) -> SingleSupportPhase:
+    """Sélectionne la phase principale (complète et la plus longue) parmi des fragments."""
+    return max(
+        phases,
+        key=lambda p: (
+            p.touchdown_frame is not None and p.liftoff_frame is not None,
+            p.touchdown_frame is not None,
+            p.duration_s if p.duration_s is not None else 0.0,
+        ),
+    )
+
+
+def _collapse_fragmented_cycle_phases(
+    phases: list[SingleSupportPhase],
+) -> list[SingleSupportPhase]:
+    """Réduit à une phase unique un cycle où un fragment court accompagne une phase complète."""
+    complete = [p for p in phases if p.liftoff_frame is not None and p.touchdown_frame is not None]
+    if len(complete) == 1 and len(phases) > 1:
+        return [_select_primary_phase(phases)]
+    return phases
+
+
+def _compute_turn_confidence_flags(
+    start_lp: HandLowPoint | None,
+    end_lp: HandLowPoint | None,
+    support_phase: SingleSupportPhase | None,
+    next_phase: SingleSupportPhase | None,
+    duration_s: float | None,
+    double_support_s: float | None,
+    feet_all_finite: NDArray[np.bool_],
+    both_feet_tracked: NDArray[np.bool_],
+    any_wrist_finite: NDArray[np.bool_],
+    foot_half_win: int,
+    wrist_half_win: int,
+    trailing_double_frames: int,
+    min_reliable_ratio: float,
+) -> tuple[bool, bool, bool]:
+    """Calcule les drapeaux R3 sur les données réellement utilisées par chaque métrique."""
+    n_frames = feet_all_finite.shape[0]
+
+    # 1. Durée du tour T_k : fenêtres locales SavGol autour des deux points bas de bord
+    if start_lp is None or end_lp is None or duration_s is None:
+        duration_low_conf = True
+    else:
+        pb_indices: set[int] = set()
+        for pb_f in (start_lp.frame, end_lp.frame):
+            lo = max(0, pb_f - wrist_half_win)
+            hi = min(n_frames, pb_f + wrist_half_win + 1)
+            pb_indices.update(range(lo, hi))
+        duration_low_conf = (
+            float(np.mean(any_wrist_finite[sorted(pb_indices)])) < min_reliable_ratio
+        )
+
+    # 2. Appuis (t_simple, t_double) : fenêtres des bornes datées + suivi des deux pieds
+    #    sur le cycle d'appui ET sur tout le tour (CA5 : masquage 342 ms n'importe où)
+    if (
+        support_phase is None
+        or support_phase.liftoff_frame is None
+        or support_phase.touchdown_frame is None
+    ):
+        support_low_conf = True
+    else:
+        bound_frames = [support_phase.liftoff_frame, support_phase.touchdown_frame]
+        if (
+            double_support_s is not None
+            and next_phase is not None
+            and next_phase.liftoff_frame is not None
+        ):
+            bound_frames.append(next_phase.liftoff_frame)
+
+        local_indices: set[int] = set()
+        for bf in bound_frames:
+            lo = max(0, bf - foot_half_win)
+            hi = min(n_frames, bf + foot_half_win + 1)
+            local_indices.update(range(lo, hi))
+        local_ratio = float(np.mean(feet_all_finite[sorted(local_indices)]))
+
+        span_end = (
+            next_phase.liftoff_frame
+            if (
+                double_support_s is not None
+                and next_phase is not None
+                and next_phase.liftoff_frame is not None
+            )
+            else support_phase.touchdown_frame
+        )
+        span_lo = min(support_phase.liftoff_frame, span_end)
+        span_hi = max(support_phase.liftoff_frame, span_end)
+        span_ratio = float(np.mean(both_feet_tracked[span_lo : span_hi + 1]))
+
+        turn_lo = start_lp.frame if start_lp is not None else span_lo
+        if end_lp is not None:
+            turn_hi = end_lp.frame
+        elif next_phase is not None and next_phase.liftoff_frame is not None:
+            turn_hi = next_phase.liftoff_frame
+        else:
+            turn_hi = min(n_frames - 1, support_phase.touchdown_frame + trailing_double_frames)
+        turn_feet_ratio = float(np.mean(both_feet_tracked[turn_lo : turn_hi + 1]))
+
+        support_low_conf = (
+            (local_ratio < min_reliable_ratio)
+            or (span_ratio < min_reliable_ratio)
+            or (turn_feet_ratio < min_reliable_ratio)
+        )
+
+    # 3. Déphasage Δ_k / phi_ratio : fenêtres locales autour de t_PD_k (pieds) et t_PB_k (poignets)
+    if end_lp is None or support_phase is None or support_phase.touchdown_frame is None:
+        delta_low_conf = True
+    else:
+        td_f = support_phase.touchdown_frame
+        pb_f = end_lp.frame
+        td_win = slice(max(0, td_f - foot_half_win), min(n_frames, td_f + foot_half_win + 1))
+        pb_win = slice(max(0, pb_f - wrist_half_win), min(n_frames, pb_f + wrist_half_win + 1))
+        td_ratio = float(np.mean(feet_all_finite[td_win]))
+        pb_ratio = float(np.mean(any_wrist_finite[pb_win]))
+        delta_low_conf = (td_ratio < min_reliable_ratio) or (pb_ratio < min_reliable_ratio)
+
+    return duration_low_conf, support_low_conf, delta_low_conf
+
+
+def detect_turns(
+    support_result: SupportDetectionResult,
+    low_point_result: LowPointDetectionResult,
+    image_positions: NDArray[np.float64],
+    timestamps: NDArray[np.float64],
+    interpolated: NDArray[np.bool_],
+    *,
+    max_entry_gap_s: float = TURN_MAX_ENTRY_GAP_S,
+    max_turn_duration_s: float = TURN_MAX_DURATION_S,
+    max_single_support_s: float = TURN_MAX_SINGLE_SUPPORT_S,
+    min_reliable_ratio: float = TURN_MIN_RELIABLE_RATIO,
+) -> TurnDetectionResult:
+    """Découpe la séquence en tours [t_PB_{k-1}, t_PB_k] et calcule T_k, Δ_k et phi_ratio."""
+    n_frames, n_landmarks = validate_positions_and_timestamps(image_positions, timestamps)
+    if n_landmarks < _MIN_LANDMARKS:
+        raise ValueError(
+            f"image_positions doit contenir au moins {_MIN_LANDMARKS} points, reçu {n_landmarks}."
+        )
+    if interpolated.shape != (n_frames, n_landmarks):
+        raise ValueError(
+            f"interpolated doit avoir la forme {(n_frames, n_landmarks)}, "
+            f"reçu {interpolated.shape}."
+        )
+    if not (max_entry_gap_s > 0.0) or not np.isfinite(max_entry_gap_s):
+        raise ValueError(
+            f"max_entry_gap_s doit être strictement positif et fini, reçu {max_entry_gap_s}."
+        )
+    if not (max_turn_duration_s > 0.0) or not np.isfinite(max_turn_duration_s):
+        raise ValueError(
+            "max_turn_duration_s doit être strictement positif et fini, "
+            f"reçu {max_turn_duration_s}."
+        )
+    if not (max_single_support_s > 0.0) or not np.isfinite(max_single_support_s):
+        raise ValueError(
+            "max_single_support_s doit être strictement positif et fini, "
+            f"reçu {max_single_support_s}."
+        )
+    if not (0.0 < min_reliable_ratio <= 1.0) or not np.isfinite(min_reliable_ratio):
+        raise ValueError(
+            f"min_reliable_ratio doit être dans ]0, 1] et fini, reçu {min_reliable_ratio}."
+        )
+
+    for lp in low_point_result.low_points:
+        if not (0 <= lp.frame < n_frames):
+            raise ValueError(f"Point bas hors bornes [0, {n_frames - 1}] : {lp.frame}.")
+    for ph in support_result.phases:
+        for frame_val in (ph.liftoff_frame, ph.touchdown_frame, ph.peak_frame):
+            if frame_val is not None and not (0 <= frame_val < n_frames):
+                raise ValueError(f"Phase d'appui hors bornes [0, {n_frames - 1}] : {frame_val}.")
+
+    merged_unreadable = _merge_unreadable_intervals(
+        support_result.unreadable_intervals,
+        low_point_result.unreadable_intervals,
+        timestamps,
+    )
+    if n_frames == 0:
+        return TurnDetectionResult(turns=[], unreadable_intervals=merged_unreadable)
+
+    low_points = sorted(low_point_result.low_points, key=lambda lp: lp.frame)
+    phases = _group_support_events(support_result.phases, low_points, max_single_support_s)
+    if not phases and not low_points:
+        return TurnDetectionResult(turns=[], unreadable_intervals=merged_unreadable)
+
+    raw_turns: list[tuple[HandLowPoint | None, HandLowPoint | None, SingleSupportPhase | None]] = []
+    turns_started = False
+
+    if not low_points:
+        for idx, phase in enumerate(phases):
+            if idx > 0:
+                prev_anchor = _phase_anchor_time(phases[idx - 1])
+                if (_phase_anchor_time(phase) - prev_anchor) > max_turn_duration_s:
+                    break
+            raw_turns.append((None, None, phase))
+    else:
+        first_lp = low_points[0]
+
+        cycle_activity: list[bool] = []
+        for i in range(len(low_points) - 1):
+            lp_s, lp_e = low_points[i], low_points[i + 1]
+            has_ph = any(lp_s.time_s <= _phase_anchor_time(p) < lp_e.time_s for p in phases)
+            has_fg = any(
+                iv.end_frame >= lp_s.frame and iv.start_frame <= lp_e.frame
+                for iv in support_result.unreadable_intervals
+            )
+            cycle_activity.append(has_ph or has_fg)
+
+        first_cycle_idx = 0
+        for i in range(len(cycle_activity) - 3):
+            if (
+                not cycle_activity[i]
+                and not cycle_activity[i + 1]
+                and cycle_activity[i + 2]
+                and cycle_activity[i + 3]
+            ):
+                first_cycle_idx = i + 2
+
+        # 1. Phases précédant le 1er point bas : retenues si elles s'enchaînent jusqu'à
+        # first_lp et que le 1er cycle suivant est actif (ou qu'aucun cycle ultérieur n'est actif)
+        has_later_active = any(cycle_activity[first_cycle_idx:])
+        first_cycle_active = first_cycle_idx == 0 and (not has_later_active or cycle_activity[0])
+        raw_pre = [p for p in phases if _phase_anchor_time(p) < first_lp.time_s]
+        pre_entries: list[
+            tuple[HandLowPoint | None, HandLowPoint | None, SingleSupportPhase | None]
+        ] = []
+        if raw_pre and first_cycle_active:
+            next_anchor_t = first_lp.time_s
+            is_adjacent = True
+            for cand in reversed(raw_pre):
+                cand_t = _phase_anchor_time(cand)
+                gap_s = next_anchor_t - cand_t
+                if gap_s <= max_turn_duration_s:
+                    end_lp = first_lp if is_adjacent else None
+                    pre_entries.append((None, end_lp, cand))
+                    next_anchor_t = cand_t
+                    is_adjacent = False
+                elif not is_adjacent and gap_s <= 2.0 * max_turn_duration_s:
+                    # Un appui intermédiaire raté par T07a avant first_lp
+                    pre_entries.append((None, None, None))
+                    pre_entries.append((None, None, cand))
+                    next_anchor_t = cand_t
+                else:
+                    break
+            pre_entries.reverse()
+
+        for entry in pre_entries:
+            raw_turns.append(entry)
+            turns_started = True
+
+        # 2. Cycles [lp_i, lp_{i+1}] : invariant <= 1 lever par tour et durée <= max_turn_duration_s
+        for i in range(first_cycle_idx, len(low_points) - 1):
+            lp_start = low_points[i]
+            lp_end = low_points[i + 1]
+            span_s = lp_end.time_s - lp_start.time_s
+            raw_cycle_phases = [
+                p for p in phases if lp_start.time_s <= _phase_anchor_time(p) < lp_end.time_s
+            ]
+            cycle_phases = _collapse_fragmented_cycle_phases(raw_cycle_phases)
+
+            if span_s > max_turn_duration_s or len(cycle_phases) >= 2:
+                if len(cycle_phases) >= 2:
+                    for idx, phase in enumerate(cycle_phases):
+                        anchor_t = _phase_anchor_time(phase)
+                        s_lp: HandLowPoint | None = None
+                        if (
+                            idx == 0
+                            and (turns_started or (anchor_t - lp_start.time_s) <= max_entry_gap_s)
+                            and (anchor_t - lp_start.time_s) <= max_turn_duration_s
+                        ):
+                            s_lp = lp_start
+                        e_lp: HandLowPoint | None = None
+                        if (
+                            idx == len(cycle_phases) - 1
+                            and (lp_end.time_s - anchor_t) <= max_turn_duration_s
+                        ):
+                            e_lp = lp_end
+                        raw_turns.append((s_lp, e_lp, phase))
+                        turns_started = True
+                elif len(cycle_phases) == 1:
+                    phase = cycle_phases[0]
+                    anchor_t = _phase_anchor_time(phase)
+                    dist_start = anchor_t - lp_start.time_s
+                    dist_end = lp_end.time_s - anchor_t
+                    start_ok = dist_start <= max_turn_duration_s and (
+                        turns_started or dist_start <= max_entry_gap_s
+                    )
+                    end_ok = dist_end <= max_turn_duration_s
+                    s_lp = None
+                    e_lp = None
+                    if start_ok and end_ok:
+                        if dist_end <= dist_start:
+                            e_lp = lp_end
+                        else:
+                            s_lp = lp_start
+                    elif end_ok:
+                        e_lp = lp_end
+                    elif start_ok:
+                        s_lp = lp_start
+                    raw_turns.append((s_lp, e_lp, phase))
+                    turns_started = True
+                elif turns_started:
+                    raw_turns.append((None, None, None))
+                continue
+
+            if len(cycle_phases) == 1:
+                chosen = cycle_phases[0]
+                anchor_t = _phase_anchor_time(chosen)
+                s_lp = (
+                    lp_start
+                    if (turns_started or (anchor_t - lp_start.time_s) <= max_entry_gap_s)
+                    else None
+                )
+                raw_turns.append((s_lp, lp_end, chosen))
+                turns_started = True
+            elif turns_started:
+                has_foot_gap = any(
+                    iv.end_frame >= lp_start.frame and iv.start_frame <= lp_end.frame
+                    for iv in support_result.unreadable_intervals
+                )
+                has_subsequent_activity = any(cycle_activity[i + 1 :]) or any(
+                    _phase_anchor_time(p) >= lp_end.time_s for p in phases
+                )
+                if has_foot_gap or has_subsequent_activity:
+                    raw_turns.append((lp_start, lp_end, None))
+
+        # 3. Phases suivant le dernier point bas :
+        #    - si des tours fermés existent déjà et que les poignets sont lisibles sans nouveau
+        #      point bas, toute phase après last_lp (1 ou plusieurs pas) est de la récupération ;
+        #    - sinon (ex. Hindelang ou premier tour sans point bas de clôture), on retient la
+        #      chaîne contiguë (<= max_turn_duration_s).
+        has_closed_turns = any(s is not None and e is not None for s, e, _ in raw_turns)
+        last_lp = low_points[-1]
+        trailing_phases = [p for p in phases if _phase_anchor_time(p) >= last_lp.time_s]
+        if trailing_phases:
+            chained_trailing: list[SingleSupportPhase] = [trailing_phases[0]]
+            for cand in trailing_phases[1:]:
+                if (
+                    _phase_anchor_time(cand) - _phase_anchor_time(chained_trailing[-1])
+                ) <= max_turn_duration_s:
+                    chained_trailing.append(cand)
+                else:
+                    break
+
+            first_trailing = chained_trailing[0]
+            end_frame_est = (
+                first_trailing.touchdown_frame
+                if first_trailing.touchdown_frame is not None
+                else first_trailing.peak_frame
+            )
+            has_wrist_gap = any(
+                iv.end_frame >= last_lp.frame and iv.start_frame <= end_frame_est
+                for iv in low_point_result.unreadable_intervals
+            )
+            is_post_release_recovery = has_closed_turns and not has_wrist_gap
+            if not is_post_release_recovery:
+                s_lp = (
+                    last_lp
+                    if (_phase_anchor_time(first_trailing) - last_lp.time_s) <= max_entry_gap_s
+                    else None
+                )
+                raw_turns.append((s_lp, None, first_trailing))
+                turns_started = True
+                for cand in chained_trailing[1:]:
+                    raw_turns.append((None, None, cand))
+
+    if not raw_turns:
+        return TurnDetectionResult(turns=[], unreadable_intervals=merged_unreadable)
+
+    xy_finite = np.isfinite(image_positions[:, :, 0]) & np.isfinite(image_positions[:, :, 1])
+    feet_all_finite = np.all(xy_finite[:, _FOOT_LANDMARKS], axis=1)
+    left_foot_finite = xy_finite[:, _LEFT_HEEL] | xy_finite[:, _LEFT_FOOT_INDEX]
+    right_foot_finite = xy_finite[:, _RIGHT_HEEL] | xy_finite[:, _RIGHT_FOOT_INDEX]
+    both_feet_tracked = left_foot_finite & right_foot_finite
+    any_wrist_finite = xy_finite[:, _LEFT_WRIST] | xy_finite[:, _RIGHT_WRIST]
+
+    dt = float(np.median(np.diff(timestamps))) if n_frames >= 2 else 1.0
+    foot_half_win = _savgol_window_len(dt, SUPPORT_SAVGOL_WINDOW_S) // 2
+    wrist_half_win = _savgol_window_len(dt, LOW_POINT_SAVGOL_WINDOW_S) // 2
+    trailing_double_frames = max(1, int(round(0.40 / dt)))
+
+    turns: list[TurnMetrics] = []
+    for idx, (start_lp, end_lp, support_phase) in enumerate(raw_turns):
+        next_turn = raw_turns[idx + 1] if idx + 1 < len(raw_turns) else None
+        next_start_lp = next_turn[0] if next_turn is not None else None
+        next_phase = next_turn[2] if next_turn is not None else None
+
+        duration_s = (
+            float(end_lp.time_s - start_lp.time_s)
+            if start_lp is not None and end_lp is not None
+            else None
+        )
+        single_support_s = support_phase.duration_s if support_phase is not None else None
+
+        double_support_s: float | None = None
+        if (
+            support_phase is not None
+            and support_phase.touchdown_frame is not None
+            and support_phase.touchdown_time_s is not None
+            and next_phase is not None
+            and next_phase.liftoff_frame is not None
+            and next_phase.liftoff_time_s is not None
+        ):
+            turns_contiguous = not (
+                end_lp is not None and next_start_lp is not None and end_lp != next_start_lp
+            )
+            dt_double = float(next_phase.liftoff_time_s - support_phase.touchdown_time_s)
+            total_cycle_s = (single_support_s or 0.0) + dt_double
+            has_intervening_foot_gap = any(
+                iv.end_frame > support_phase.touchdown_frame
+                and iv.start_frame < next_phase.liftoff_frame
+                for iv in support_result.unreadable_intervals
+            )
+            if (
+                turns_contiguous
+                and 0.0 <= dt_double <= max_turn_duration_s
+                and total_cycle_s <= max_turn_duration_s
+                and not has_intervening_foot_gap
+            ):
+                double_support_s = dt_double
+
+        delta_s = (
+            float(end_lp.time_s - support_phase.touchdown_time_s)
+            if (
+                end_lp is not None
+                and support_phase is not None
+                and support_phase.touchdown_time_s is not None
+            )
+            else None
+        )
+        phi_ratio = (
+            delta_s / duration_s
+            if (delta_s is not None and duration_s is not None and duration_s > 0.0)
+            else None
+        )
+
+        dur_low_conf, sup_low_conf, delta_low_conf = _compute_turn_confidence_flags(
+            start_lp,
+            end_lp,
+            support_phase,
+            next_phase,
+            duration_s,
+            double_support_s,
+            feet_all_finite,
+            both_feet_tracked,
+            any_wrist_finite,
+            foot_half_win,
+            wrist_half_win,
+            trailing_double_frames,
+            min_reliable_ratio,
+        )
+        has_interp = bool(
+            (start_lp is not None and start_lp.has_interpolated_window)
+            or (end_lp is not None and end_lp.has_interpolated_window)
+            or (support_phase is not None and support_phase.has_interpolated_boundary)
+            or (
+                double_support_s is not None
+                and next_phase is not None
+                and next_phase.has_interpolated_boundary
+            )
+        )
+
+        turns.append(
+            TurnMetrics(
+                turn_index=idx + 1,
+                start_low_point=start_lp,
+                end_low_point=end_lp,
+                support_phase=support_phase,
+                duration_s=duration_s,
+                single_support_s=single_support_s,
+                double_support_s=double_support_s,
+                delta_s=delta_s,
+                phi_ratio=phi_ratio,
+                duration_low_confidence=dur_low_conf,
+                support_low_confidence=sup_low_conf,
+                delta_low_confidence=delta_low_conf,
+                has_interpolated_event=has_interp,
+            )
+        )
+
+    return TurnDetectionResult(turns=turns, unreadable_intervals=merged_unreadable)

@@ -93,3 +93,21 @@ LOW_POINT_MAX_SINGLE_WRIST_S: float = 0.25
 # Dérive maximale tolérée (en tibias) du décalage D - G entre les deux bornes d'une plage
 # mono-poignet : limite la demi-rampe ajoutée au signal moyen à <= 0,05 tibia.
 LOW_POINT_MAX_OFFSET_DRIFT_TIBIA: float = 0.10
+
+# Délai maximal (en secondes) entre le point bas d'entrée et le 1er lever du pied droit (H6/H8) :
+# inférieur à un cycle complet (~0,75-1,00 s) pour ne pas confondre le moulinet précédent
+# (~1,20 s avant le lever) avec le point bas d'entrée si celui-ci est masqué par un trou.
+TURN_MAX_ENTRY_GAP_S: float = 0.75
+
+# Durée maximale plausible (en secondes) d'un tour délimité par deux points bas consécutifs (H8) :
+# au-delà (deux tours cumulés si un point bas intermédiaire est masqué), on ne fusionne pas
+# en un super-tour unique (CA5).
+TURN_MAX_DURATION_S: float = 1.30
+
+# Durée maximale plausible (en secondes) d'une phase d'appui simple (H1/H8, ~0,27–0,36 s
+# observés) : empêche de fusionner deux fragments d'appui appartenant à des tours différents.
+TURN_MAX_SINGLE_SUPPORT_S: float = 0.65
+
+# Seuil minimal de proportion d'images finies sur le support temporel propre à chaque métrique
+# (R3) : en dessous, le drapeau de faible confiance de la métrique passe à True.
+TURN_MIN_RELIABLE_RATIO: float = 0.80
