@@ -2636,3 +2636,281 @@ def test_t07d_a3_adding_closing_low_point_never_removes_turns() -> None:
     kept_with = [p for p in _t07d_supports(with_closure) if p is not None]
     assert kept_with == kept_without
     assert len(with_closure.turns) >= len(without_closure.turns)
+
+
+# --- T07e (partie B) : R3 sur SupportDetectionResult.unreadable_intervals --------------------
+# Fenêtre asymétrique de 50 ms par borne datée (dérivée de config.py) :
+# - lever t_LD : [t_LD - (0,015 + 0,020), t_LD + 0,015] = [t_LD - 35 ms, t_LD + 15 ms]
+# - pose  t_PD : [t_PD - 0,015, t_PD + (0,015 + 0,020)] = [t_PD - 15 ms, t_PD + 35 ms]
+# Seuil R3 : faible confiance si recouvrement illisible > 20 % (> 10 ms) sur au moins une borne.
+
+
+def _make_unreadable_interval_s(start_s: float, end_s: float, fps: float) -> UnreadableInterval:
+    """Construit un UnreadableInterval (convention T06) à partir de bornes en secondes."""
+    start_frame = round(start_s * fps)
+    end_frame = round(end_s * fps)
+    s_t = start_frame / fps
+    e_t = end_frame / fps
+    return UnreadableInterval(
+        start_frame=start_frame,
+        end_frame=end_frame,
+        start_time_s=s_t,
+        end_time_s=e_t,
+        duration_s=e_t - s_t,
+    )
+
+
+def _run_t07e_b_turns(
+    unreadable_intervals: list[UnreadableInterval],
+    fps: float = 240.0,
+) -> TurnDetectionResult:
+    """Deux tours complets avec positions entièrement finies ; seul unreadable_intervals varie.
+
+    Chronologie (secondes exactes à 120, 200 et 240 i/s) :
+    - points bas : 0,50 s, 1,30 s, 2,10 s ;
+    - tour 1 : lever 0,75 s, pose 1,05 s ; tour 2 : lever 1,55 s, pose 1,85 s.
+    """
+    n_frames = round(3.0 * fps)
+    positions, timestamps, interpolated = _make_standing_sequence(n_frames, fps=fps)
+    low_points = [
+        _make_low_point(round(0.50 * fps), fps),
+        _make_low_point(round(1.30 * fps), fps),
+        _make_low_point(round(2.10 * fps), fps),
+    ]
+    phases = [
+        _make_support_phase(round(0.75 * fps), round(1.05 * fps), round(0.90 * fps), fps),
+        _make_support_phase(round(1.55 * fps), round(1.85 * fps), round(1.70 * fps), fps),
+    ]
+    return detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=unreadable_intervals),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+
+@pytest.mark.parametrize(
+    (
+        "boundary",
+        "gap_s",
+        "expected_delta_low",
+        "expect_double_support",
+        "expected_turn2_support_low",
+    ),
+    [
+        ("liftoff", (0.725, 0.750), False, True, False),
+        ("touchdown", (1.050, 1.075), True, False, False),
+        ("next_liftoff", (1.550, 1.5625), False, True, True),
+    ],
+)
+def test_t07e_b1_unreadable_in_boundary_window_flags_support_and_delta(
+    boundary: str,
+    gap_s: tuple[float, float],
+    expected_delta_low: bool,
+    expect_double_support: bool,
+    expected_turn2_support_low: bool,
+) -> None:
+    """B1 : zone illisible (> 20 %) dans la fenêtre d'une borne utilisée par le tour 1.
+
+    - liftoff (25 ms = 50 % avant t_LD) : double_support_s présent, support T1 = True.
+    - touchdown (25 ms = 50 % après t_PD) : has_intervening_foot_gap annule double_support_s,
+      mais single_support_s et delta_s utilisent t_PD -> support T1 = True, delta T1 = True.
+    - next_liftoff (12,5 ms = 25 % après t_LD,k+1, start_frame == liftoff_frame) :
+      double_support_s reste présent -> support T1 = True et support T2 = True.
+    """
+    iv = _make_unreadable_interval_s(gap_s[0], gap_s[1], fps=240.0)
+    result = _run_t07e_b_turns([iv], fps=240.0)
+    turn1, turn2 = result.turns[0], result.turns[1]
+
+    assert turn1.single_support_s is not None
+    if expect_double_support:
+        assert turn1.double_support_s == pytest.approx(0.50), f"borne {boundary}"
+    else:
+        assert turn1.double_support_s is None, f"borne {boundary}"
+
+    assert turn1.support_low_confidence is True, f"borne {boundary}"
+    assert turn1.delta_low_confidence is expected_delta_low, f"borne {boundary}"
+    assert turn1.duration_low_confidence is False
+
+    assert turn2.support_low_confidence is expected_turn2_support_low, f"borne {boundary}"
+    assert turn2.delta_low_confidence is False
+    assert turn2.duration_low_confidence is False
+
+
+def test_t07e_b1_next_liftoff_gap_cancelling_double_support_only_flags_turn2() -> None:
+    """B1 (garde-fou double appui) : une zone [1,525 ; 1,550 s] avant t_LD,k+1 annule
+    turn1.double_support_s via has_intervening_foot_gap. Le tour 1 n'utilise plus t_LD,k+1
+    et reste donc en confiance normale ; seul le tour 2 (dont c'est le lever) est signalé."""
+    iv = _make_unreadable_interval_s(1.525, 1.550, fps=240.0)
+    result = _run_t07e_b_turns([iv], fps=240.0)
+    turn1, turn2 = result.turns[0], result.turns[1]
+
+    assert turn1.double_support_s is None
+    assert turn1.support_low_confidence is False
+    assert turn1.delta_low_confidence is False
+    assert turn1.duration_low_confidence is False
+
+    assert turn2.support_low_confidence is True
+    assert turn2.delta_low_confidence is False
+    assert turn2.duration_low_confidence is False
+
+
+def test_t07e_b2_unreadable_outside_boundary_windows_stays_reliable() -> None:
+    """B2 (non-régression, vert attendu avant correctif) : une zone au milieu de l'appui
+    simple [0,80 ; 1,00 s] et une zone côté intérieur [243/240 ; 248/240 s] (marge volontaire
+    de 1,67 ms avant [t_PD - 15 ms = 1,035 s]) laissent les drapeaux R3 à False."""
+    fps = 240.0
+    intervals = [
+        _make_unreadable_interval_s(0.800, 1.000, fps=fps),
+        _make_unreadable_interval_s(243 / fps, 248 / fps, fps=fps),
+    ]
+    result = _run_t07e_b_turns(intervals, fps=fps)
+    turn1 = result.turns[0]
+
+    assert turn1.double_support_s == pytest.approx(0.50)
+    assert turn1.support_low_confidence is False
+    assert turn1.delta_low_confidence is False
+    assert turn1.duration_low_confidence is False
+
+
+def test_t07e_b3_two_subthreshold_intervals_whose_sum_exceeds_threshold() -> None:
+    """B3 : deux zones disjointes de 8,33 ms (16,7 % chacune < 20 %) dans la fenêtre de t_PD.
+
+    Vérifie d'abord la prémisse (chaque zone isolée laisse les drapeaux à False), puis
+    l'additivité (les deux zones réunies = 16,67 ms = 33,3 % > 20 % lèvent support et delta)."""
+    fps = 240.0
+    iv_left = _make_unreadable_interval_s(250 / fps, 252 / fps, fps=fps)
+    iv_right = _make_unreadable_interval_s(255 / fps, 257 / fps, fps=fps)
+
+    res_left = _run_t07e_b_turns([iv_left], fps=fps)
+    assert res_left.turns[0].double_support_s == pytest.approx(0.50)
+    assert res_left.turns[0].support_low_confidence is False
+    assert res_left.turns[0].delta_low_confidence is False
+    assert res_left.turns[0].duration_low_confidence is False
+
+    res_right = _run_t07e_b_turns([iv_right], fps=fps)
+    assert res_right.turns[0].double_support_s is None
+    assert res_right.turns[0].support_low_confidence is False
+    assert res_right.turns[0].delta_low_confidence is False
+    assert res_right.turns[0].duration_low_confidence is False
+
+    res_both = _run_t07e_b_turns([iv_left, iv_right], fps=fps)
+    turn1 = res_both.turns[0]
+    assert turn1.double_support_s is None
+    assert turn1.support_low_confidence is True
+    assert turn1.delta_low_confidence is True
+    assert turn1.duration_low_confidence is False
+
+
+def test_t07e_b4_exact_threshold_80_percent_reliable_is_false_and_above_is_true() -> None:
+    """B4 : à 200 i/s (dt = 5 ms), exactement 10 ms illisibles sur 50 ms (80 % fiables)
+    donne False ; 15 ms (70 % fiables) donne True, sans annuler double_support_s."""
+    fps = 200.0
+    at_threshold = _make_unreadable_interval_s(1.040, 1.050, fps=fps)
+    res_exact = _run_t07e_b_turns([at_threshold], fps=fps)
+    assert res_exact.turns[0].double_support_s == pytest.approx(0.50)
+    assert res_exact.turns[0].support_low_confidence is False
+    assert res_exact.turns[0].delta_low_confidence is False
+    assert res_exact.turns[0].duration_low_confidence is False
+
+    above_threshold = _make_unreadable_interval_s(1.035, 1.050, fps=fps)
+    res_above = _run_t07e_b_turns([above_threshold], fps=fps)
+    assert res_above.turns[0].double_support_s == pytest.approx(0.50)
+    assert res_above.turns[0].support_low_confidence is True
+    assert res_above.turns[0].delta_low_confidence is True
+    assert res_above.turns[0].duration_low_confidence is False
+
+
+@pytest.mark.parametrize("fps", [120.0, 240.0])
+def test_t07e_b5_cadence_invariance_120_vs_240_same_physical_intervals(fps: float) -> None:
+    """B5 (R8) : mêmes intervalles physiques en secondes (25 ms dans la fenêtre de pose,
+    puis 200 ms à l'intérieur hors fenêtre) donnent les mêmes drapeaux à 120 et 240 i/s."""
+    in_window = _make_unreadable_interval_s(1.050, 1.075, fps=fps)
+    res_in = _run_t07e_b_turns([in_window], fps=fps)
+    assert res_in.turns[0].double_support_s is None
+    assert res_in.turns[0].support_low_confidence is True
+    assert res_in.turns[0].delta_low_confidence is True
+    assert res_in.turns[0].duration_low_confidence is False
+
+    out_window = _make_unreadable_interval_s(0.800, 1.000, fps=fps)
+    res_out = _run_t07e_b_turns([out_window], fps=fps)
+    assert res_out.turns[0].double_support_s == pytest.approx(0.50)
+    assert res_out.turns[0].support_low_confidence is False
+    assert res_out.turns[0].delta_low_confidence is False
+    assert res_out.turns[0].duration_low_confidence is False
+
+
+def test_t07e_b6_asymmetry_and_outer_lookahead_band() -> None:
+    """Prouve l'asymétrie et l'inclusion du lookahead (+20..+35 ms côté extérieur) à 200 i/s.
+
+    - Lever (0,750 s, fenêtre [0,715 ; 0,765]) : [0,715 ; 0,730] (15 ms au-delà du lookahead)
+      lève support_low_confidence ; [0,765 ; 0,780] (côté intérieur) laisse False.
+    - Pose (1,050 s, fenêtre [1,035 ; 1,085]) : [1,070 ; 1,085] (15 ms au-delà du lookahead)
+      lève support_low_confidence et delta_low_confidence ; [1,020 ; 1,035] laisse False.
+    """
+    fps = 200.0
+
+    # Lever : bande extérieure [-35 ; -20 ms] -> True ; côté intérieur [+15 ; +30 ms] -> False
+    res_ld_outer = _run_t07e_b_turns([_make_unreadable_interval_s(0.715, 0.730, fps=fps)], fps=fps)
+    assert res_ld_outer.turns[0].double_support_s == pytest.approx(0.50)
+    assert res_ld_outer.turns[0].support_low_confidence is True
+    assert res_ld_outer.turns[0].delta_low_confidence is False
+    assert res_ld_outer.turns[0].duration_low_confidence is False
+
+    res_ld_inner = _run_t07e_b_turns([_make_unreadable_interval_s(0.765, 0.780, fps=fps)], fps=fps)
+    assert res_ld_inner.turns[0].double_support_s == pytest.approx(0.50)
+    assert res_ld_inner.turns[0].support_low_confidence is False
+    assert res_ld_inner.turns[0].delta_low_confidence is False
+    assert res_ld_inner.turns[0].duration_low_confidence is False
+
+    # Pose : bande extérieure [+20 ; +35 ms] -> True ; côté intérieur [-30 ; -15 ms] -> False
+    res_pd_outer = _run_t07e_b_turns([_make_unreadable_interval_s(1.070, 1.085, fps=fps)], fps=fps)
+    assert res_pd_outer.turns[0].double_support_s is None
+    assert res_pd_outer.turns[0].support_low_confidence is True
+    assert res_pd_outer.turns[0].delta_low_confidence is True
+    assert res_pd_outer.turns[0].duration_low_confidence is False
+
+    res_pd_inner = _run_t07e_b_turns([_make_unreadable_interval_s(1.020, 1.035, fps=fps)], fps=fps)
+    assert res_pd_inner.turns[0].double_support_s == pytest.approx(0.50)
+    assert res_pd_inner.turns[0].support_low_confidence is False
+    assert res_pd_inner.turns[0].delta_low_confidence is False
+    assert res_pd_inner.turns[0].duration_low_confidence is False
+
+
+def test_t07e_b7_window_clipped_to_video_bounds() -> None:
+    """Fenêtre tronquée à [timestamps[0], timestamps[-1]] près du bord de vidéo (200 i/s).
+
+    Pose à 1,050 s sur une vidéo se terminant à 1,055 s -> fenêtre tronquée [1,035 ; 1,055]
+    (20 ms au lieu de 50 ms) :
+    - sans zone illisible : 0 % -> False (le hors-vidéo ne compte pas comme illisible) ;
+    - avec 5 ms illisibles [1,040 ; 1,045] : 5/20 = 25 % > 20 % -> True (serait 10 % non tronqué).
+    """
+    fps = 200.0
+    n_frames = 212  # timestamps[-1] = 211 / 200 = 1,055 s
+    positions, timestamps, interpolated = _make_standing_sequence(n_frames, fps=fps)
+    low_points = [_make_low_point(100, fps), _make_low_point(211, fps)]
+    phases = [_make_support_phase(150, 210, 180, fps)]
+
+    res_clean = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+    assert res_clean.turns[0].support_low_confidence is False
+    assert res_clean.turns[0].delta_low_confidence is False
+    assert res_clean.turns[0].duration_low_confidence is False
+
+    iv = _make_unreadable_interval_s(1.040, 1.045, fps=fps)
+    res_gap = detect_turns(
+        SupportDetectionResult(phases=phases, unreadable_intervals=[iv]),
+        LowPointDetectionResult(low_points=low_points, unreadable_intervals=[]),
+        positions,
+        timestamps,
+        interpolated,
+    )
+    assert res_gap.turns[0].support_low_confidence is True
+    assert res_gap.turns[0].delta_low_confidence is True
+    assert res_gap.turns[0].duration_low_confidence is False

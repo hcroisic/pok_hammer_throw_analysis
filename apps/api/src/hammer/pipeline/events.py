@@ -28,6 +28,7 @@ from hammer.pipeline.config import (
     TURN_MAX_ENTRY_GAP_S,
     TURN_MAX_SINGLE_SUPPORT_S,
     TURN_MIN_RELIABLE_RATIO,
+    TURN_UNREADABLE_RATIO_TOL,
 )
 from hammer.pipeline.pose import validate_positions_and_timestamps
 
@@ -1267,6 +1268,48 @@ def _collapse_fragmented_cycle_phases(
     return phases
 
 
+def _boundary_has_unreadable_excess(
+    event_time_s: float,
+    *,
+    is_liftoff: bool,
+    unreadable_intervals: list[UnreadableInterval],
+    min_reliable_ratio: float,
+    video_start_s: float,
+    video_end_s: float,
+) -> bool:
+    """Vérifie si la fenêtre asymétrique autour d'une borne d'appui dépasse le seuil R3.
+
+    La fenêtre couvre la demi-fenêtre Savitzky-Golay des deux côtés, ajoute le lookahead de
+    descente de flanc côté extérieur (avant un lever, après une pose), et est tronquée aux
+    bornes `[video_start_s, video_end_s]` de la vidéo. Suppose `unreadable_intervals` composé
+    d'intervalles disjoints (garanti par `_extract_unreadable_intervals`).
+    """
+    if not unreadable_intervals:
+        return False
+    inner_margin_s = SUPPORT_SAVGOL_WINDOW_S / 2.0
+    outer_margin_s = inner_margin_s + SUPPORT_FLANK_LOOKAHEAD_S
+    if is_liftoff:
+        raw_lo = event_time_s - outer_margin_s
+        raw_hi = event_time_s + inner_margin_s
+    else:
+        raw_lo = event_time_s - inner_margin_s
+        raw_hi = event_time_s + outer_margin_s
+
+    window_lo = max(video_start_s, raw_lo)
+    window_hi = min(video_end_s, raw_hi)
+    width_s = window_hi - window_lo
+    if width_s <= 0.0:
+        return False
+
+    overlap_s = sum(
+        max(0.0, min(window_hi, iv.end_time_s) - max(window_lo, iv.start_time_s))
+        for iv in unreadable_intervals
+    )
+    max_unreadable_ratio = 1.0 - min_reliable_ratio
+    # Tolérance flottante : exactement 80 % fiables (20 % illisibles) reste en confiance normale.
+    return (overlap_s / width_s) > max_unreadable_ratio + TURN_UNREADABLE_RATIO_TOL
+
+
 def _compute_turn_confidence_flags(
     start_lp: HandLowPoint | None,
     end_lp: HandLowPoint | None,
@@ -1277,13 +1320,28 @@ def _compute_turn_confidence_flags(
     feet_all_finite: NDArray[np.bool_],
     both_feet_tracked: NDArray[np.bool_],
     any_wrist_finite: NDArray[np.bool_],
+    support_unreadable_intervals: list[UnreadableInterval],
     foot_half_win: int,
     wrist_half_win: int,
     trailing_double_frames: int,
     min_reliable_ratio: float,
+    video_start_s: float,
+    video_end_s: float,
 ) -> tuple[bool, bool, bool]:
     """Calcule les drapeaux R3 sur les données réellement utilisées par chaque métrique."""
     n_frames = feet_all_finite.shape[0]
+    td_unreadable = (
+        support_phase is not None
+        and support_phase.touchdown_time_s is not None
+        and _boundary_has_unreadable_excess(
+            support_phase.touchdown_time_s,
+            is_liftoff=False,
+            unreadable_intervals=support_unreadable_intervals,
+            min_reliable_ratio=min_reliable_ratio,
+            video_start_s=video_start_s,
+            video_end_s=video_end_s,
+        )
+    )
 
     # 1. Durée du tour T_k : fenêtres locales SavGol autour des deux points bas de bord
     if start_lp is None or end_lp is None or duration_s is None:
@@ -1344,10 +1402,39 @@ def _compute_turn_confidence_flags(
             turn_hi = min(n_frames - 1, support_phase.touchdown_frame + trailing_double_frames)
         turn_feet_ratio = float(np.mean(both_feet_tracked[turn_lo : turn_hi + 1]))
 
+        support_boundary_unreadable = (
+            (
+                support_phase.liftoff_time_s is not None
+                and _boundary_has_unreadable_excess(
+                    support_phase.liftoff_time_s,
+                    is_liftoff=True,
+                    unreadable_intervals=support_unreadable_intervals,
+                    min_reliable_ratio=min_reliable_ratio,
+                    video_start_s=video_start_s,
+                    video_end_s=video_end_s,
+                )
+            )
+            or td_unreadable
+            or (
+                double_support_s is not None
+                and next_phase is not None
+                and next_phase.liftoff_time_s is not None
+                and _boundary_has_unreadable_excess(
+                    next_phase.liftoff_time_s,
+                    is_liftoff=True,
+                    unreadable_intervals=support_unreadable_intervals,
+                    min_reliable_ratio=min_reliable_ratio,
+                    video_start_s=video_start_s,
+                    video_end_s=video_end_s,
+                )
+            )
+        )
+
         support_low_conf = (
             (local_ratio < min_reliable_ratio)
             or (span_ratio < min_reliable_ratio)
             or (turn_feet_ratio < min_reliable_ratio)
+            or support_boundary_unreadable
         )
 
     # 3. Déphasage Δ_k / phi_ratio : fenêtres locales autour de t_PD_k (pieds) et t_PB_k (poignets)
@@ -1360,7 +1447,9 @@ def _compute_turn_confidence_flags(
         pb_win = slice(max(0, pb_f - wrist_half_win), min(n_frames, pb_f + wrist_half_win + 1))
         td_ratio = float(np.mean(feet_all_finite[td_win]))
         pb_ratio = float(np.mean(any_wrist_finite[pb_win]))
-        delta_low_conf = (td_ratio < min_reliable_ratio) or (pb_ratio < min_reliable_ratio)
+        delta_low_conf = (
+            (td_ratio < min_reliable_ratio) or (pb_ratio < min_reliable_ratio) or td_unreadable
+        )
 
     return duration_low_conf, support_low_conf, delta_low_conf
 
@@ -1377,7 +1466,11 @@ def detect_turns(
     max_single_support_s: float = TURN_MAX_SINGLE_SUPPORT_S,
     min_reliable_ratio: float = TURN_MIN_RELIABLE_RATIO,
 ) -> TurnDetectionResult:
-    """Découpe la séquence en tours [t_PB_{k-1}, t_PB_k] et calcule T_k, Δ_k et phi_ratio."""
+    """Découpe la séquence en tours [t_PB_{k-1}, t_PB_k] et calcule T_k, Δ_k et phi_ratio.
+
+    Suppose les intervalles de `support_result.unreadable_intervals` disjoints (garanti par
+    `detect_single_support_phases`).
+    """
     n_frames, n_landmarks = validate_positions_and_timestamps(image_positions, timestamps)
     if n_landmarks < _MIN_LANDMARKS:
         raise ValueError(
@@ -1689,10 +1782,13 @@ def detect_turns(
             feet_all_finite,
             both_feet_tracked,
             any_wrist_finite,
+            support_result.unreadable_intervals,
             foot_half_win,
             wrist_half_win,
             trailing_double_frames,
             min_reliable_ratio,
+            float(timestamps[0]),
+            float(timestamps[-1]),
         )
         has_interp = bool(
             (start_lp is not None and start_lp.has_interpolated_window)

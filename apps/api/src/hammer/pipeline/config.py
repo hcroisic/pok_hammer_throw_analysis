@@ -111,3 +111,5 @@ TURN_MAX_SINGLE_SUPPORT_S: float = 0.65
 # Seuil minimal de proportion d'images finies sur le support temporel propre à chaque métrique
 # (R3) : en dessous, le drapeau de faible confiance de la métrique passe à True.
 TURN_MIN_RELIABLE_RATIO: float = 0.80
+
+TURN_UNREADABLE_RATIO_TOL: float = 1e-9
