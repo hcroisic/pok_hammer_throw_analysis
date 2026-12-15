@@ -12,10 +12,14 @@ MAX_CAPTURE_FPS: float = 1000.0
 
 
 # Correction des inversions gauche/droite (T05 — seuils à valider en T09)
-SWAP_COST_RATIO: float = 0.5
-SWAP_MIN_GAIN_M: float = 0.05  # gain moyen minimal par paire valide (en mètres)
+SWAP_COLLAPSE_DIST_M: float = 0.16  # distance L-R sous laquelle la pose est effondrée (m)
+# Distance 3D L-R (en mètres) au-delà de laquelle une image sert d'ancre de décision ;
+# la bande grise [SWAP_COLLAPSE_DIST_M, SWAP_CLEAN_DIST_M[ est sautée comme borne (T05b).
+SWAP_CLEAN_DIST_M: float = 0.25
+SWAP_PENALTY_M: float = 0.10  # pénalité fixe par changement d'état et par paire valide (en mètres)
 # Plafond d'interpolation par spline cubique de R2 (100 ms) : impose une cadence > 10 i/s
 # (en pratique >= 25 i/s ; sous 10 i/s, aucune référence n'est assez fraîche pour voter).
+# Réutilise INTERP_GAP_TOL_S pour la frontière float64 (dt > max_ref_age_s + tol)
 SWAP_MAX_REF_AGE_S: float = 0.1
 
 # Paires symétriques (gauche, droite) de la jambe dans MediaPipe Pose

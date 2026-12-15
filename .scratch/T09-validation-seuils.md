@@ -28,7 +28,7 @@ sur cette vidéo n'est plus alors à l'aveugle pour ce seuil.
 | `MAX_LANDMARK_SPEED_MPS` | 20.0 | à revalider (H3) |
 | `MAX_INTERP_GAP_S` | 0.1 | **oui** : fixé par le masquage artificiel |
 | `INTERP_MIN_ISLAND_S` / `INTERP_MIN_SEGMENT_POINTS` / `INTERP_GAP_TOL_S` | 0.03 / 4 / 1e-9 | — |
-| `SWAP_COST_RATIO` / `SWAP_MIN_GAIN_M` / `SWAP_MAX_REF_AGE_S` | 0.5 / 0.05 / 0.1 | à revalider (H4) |
+| `SWAP_COLLAPSE_DIST_M` / `SWAP_CLEAN_DIST_M` / `SWAP_PENALTY_M` / `SWAP_MAX_REF_AGE_S` (remplace `SWAP_COST_RATIO` / `SWAP_MIN_GAIN_M` = `0.5 / 0.05`, T05b 2026-12-15) | 0.16 / 0.25 / 0.10 / 0.1 | calibré analytiquement sur H4 ($d_\perp \ge 0,173\text{ m}$) ; non-régression vérifiée sur les 3 vidéos aux deux cadences |
 | `SUPPORT_HIGH_THRESHOLD_TIBIA` / `SUPPORT_LOW_THRESHOLD_TIBIA` | 0.30 / 0.15 | réglés sur Hindelang |
 | `SUPPORT_GROUND_THRESHOLD_TIBIA` / `SUPPORT_HEEL_GROUND_THRESHOLD_TIBIA` | 0.08 / 0.30 | réglés sur Hindelang / reference-01 |
 | `SUPPORT_HEEL_REBOUND_THRESHOLD_TIBIA` | 0.15 | — |
