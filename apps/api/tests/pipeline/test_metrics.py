@@ -24,11 +24,13 @@ except ModuleNotFoundError as exc:
         reason="T07f : hammer.pipeline.metrics pas encore écrit", raises=NameError, strict=True
     )
 
+from hammer.pipeline.config import HAND_SPEED_WINDOW_S
+
 N_LANDMARKS = 33
 LEFT_SHOULDER, RIGHT_SHOULDER = 11, 12
 LEFT_WRIST, RIGHT_WRIST = 15, 16
 
-WINDOW_S = 0.10  # fenêtre de Savitzky-Golay (§5 étape 5), exprimée en secondes
+WINDOW_S = HAND_SPEED_WINDOW_S  # fenêtre de Savitzky-Golay (§5 étape 5), en secondes
 SHOULDER_MID = np.array([0.0, 0.0, 0.45])  # repère monde centré sur les hanches (m)
 
 
@@ -97,6 +99,7 @@ def test_ca8_hand_speed_on_060m_circle_at_2_turns_per_s_120fps() -> None:
 
     summary = turn_speed_summary(speed, t, start_frame=30, end_frame=90)
     assert summary.v_max_mps == pytest.approx(expected, rel=0.01)
+    assert summary.t_v_max_s is not None
     assert 30 <= round(summary.t_v_max_s * fps) <= 90
     assert summary.low_confidence is False
 
@@ -333,3 +336,47 @@ def test_turn_speed_low_confidence_follows_reliable_ratio(
     unreliable = 1.0 - float(np.mean(speed.reliable[start : end + 1]))
     assert unreliable == pytest.approx(excluded_ratio, abs=0.02)
     assert summary.low_confidence is expected_flag
+
+# --- Q1 : repli mono-poignet (décision provisoire T07f, 2026-12-15) -------------------------
+
+
+def test_q1_single_wrist_speed_uses_own_segments_and_marks_unreliable() -> None:
+    """Q1 : quand un seul poignet est fiable, `hand_speed` calcule sa vitesse sur ses
+    propres segments, signale `wrist_source` image par image, et marque `reliable=False`."""
+    fps = 240.0
+    radius_m = 0.60
+    turns_per_s = 2.5
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=radius_m, turns_per_s=turns_per_s, wrist_spacing_m=0.0
+    )
+    # Sur [0,25 ; 0,75 s], seul le poignet droit reste valide (le gauche est manquant).
+    only_right = (t >= 0.25) & (t < 0.75)
+    positions[only_right, LEFT_WRIST] = np.nan
+
+    speed = hand_speed(positions, t, interpolated)
+
+    assert hasattr(speed, "wrist_source")
+    assert list(np.unique(speed.wrist_source[only_right])) == ["right"]
+    assert not np.any(speed.reliable[only_right])
+    inner_right = (t >= 0.35) & (t < 0.65)
+    expected = 2.0 * np.pi * radius_m * turns_per_s
+    np.testing.assert_allclose(speed.speed_mps[inner_right], expected, rtol=0.02)
+
+
+def test_q1_wrist_source_transitions_have_no_jump_on_same_circle() -> None:
+    """Q1 : sur un cercle de rayon 0,60 m et poignets écartés de 0,20 m, passer de 'both'
+    à un poignet seul ne crée pas de pic/saut parasite hors des bords de fenêtre."""
+    fps = 240.0
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.0, wrist_spacing_m=0.20
+    )
+    positions[100:160, LEFT_WRIST] = np.nan
+    positions[160:220, RIGHT_WRIST] = np.nan
+
+    speed = hand_speed(positions, t, interpolated)
+
+    assert speed.wrist_source[50] == "both"
+    assert speed.wrist_source[130] == "right"
+    assert speed.wrist_source[190] == "left"
+    assert not speed.reliable[130]
+    assert not speed.reliable[190]

@@ -148,3 +148,5 @@ trajectoires construites en secondes.
   échouer la collecte. `WINDOW_S = 0.10` est dupliqué dans le test : l'importer depuis
   `config.py` quand la constante existera. Restent à écrire : Q1, perte de rayon (après Q3),
   bruit.
+- 2026-12-15 — **Mesure H13 sur les 3 séquences T09 (`w`) :** angle aigu entre `P_16 - P_15` et `P_m - 0.5*(P_11 + P_12)` : médiane **71,0°** (`p10=38,4°`, `p75=80,9°`) sur `PXL_20261207_113512880~2`, **73,6°** (`p10=41,1°`, `p75=83,0°`) sur `hindelang-240fps`, et **73,2°** (`p10=39,7°`, `p75=81,9°`) sur `reference-01` (`make check` vert : 268 passed, 5 xfailed).
+- 2026-12-15 — **Rejeu des 3 séquences T09 (`w`, `t`, 240 i/s) :** `PXL_20261207_113512880~2` -> `v_max` 10,07 / 9,67 / 10,03 m/s, `R_bras` moy 0,342 / 0,367 / 0,418 m (amp 39,0 / 42,8 / 23,5 cm) ; `hindelang-240fps` -> `v_max` 8,61 / 8,70 / 12,39 m/s, `R_bras` moy 0,359 / 0,338 / 0,425 m (amp 41,6 / 47,9 / 36,2 cm) ; `reference-01` -> `v_max` 10,36 / 8,10 / 12,11 m/s, `R_bras` moy 0,371 / 0,370 / 0,418 m (amp 38,6 / 35,0 / 21,3 cm) ; `low_confidence=False` sur ces fenêtres (`make check` vert : 270 passed, 5 xfailed).
