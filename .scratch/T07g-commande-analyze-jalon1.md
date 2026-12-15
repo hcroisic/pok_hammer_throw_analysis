@@ -24,7 +24,8 @@
     durées d'appui du rejeu T09, plus v_max et la perte de rayon de T07f ;
   - `--capture-fps` est obligatoire (R8) ; sous 120 i/s, la synthèse porte « imprécis » (R9) ;
   - aucune copie de la vidéo dans `data/` (vie privée) ;
-  - le traitement tient en moins de 2 min pour 8 s à 240 i/s (KPI §9, temps à relever).
+  - le traitement tient en moins de 2 min pour 8 s à 240 i/s (KPI §9 ; mesuré : 79,7 s pour
+    6,9 s de vidéo, voir plus bas).
 - Vérification :
   - `make test-one F=apps/api/tests/test_analyze.py` ;
   - `make check` ;
@@ -135,8 +136,11 @@ drapeaux R1, R3 et T07h ; `quality.imprecise` pour R9 ; `quality.anchoring`), `s
 Tours, T_k et v_max identiques au rejeu T09 / T07f. Tous les tours sont « faible confiance » (R3 :
 moins de 80 % d'images avec les deux poignets, déjà constaté en T07f). Fichiers : ~1,4 Mo
 (`landmarks.json`), ~90 ko (`series.json`), ~130 ko (`curves.png`), 4 ko (`summary.json`).
-**Temps avec MediaPipe** (sans cache) : non mesuré ici (cible du KPI §9 : moins de 2 min pour
-8 s à 240 i/s) ; à relever au premier `analyze --no-cache`.
+**Temps avec MediaPipe** (sans cache, relevé par l'étudiant le 2026-12-15) : `reference-01`
+(1 661 images en 1920×1080, 6,9 s à 240 i/s, modèle Heavy, sans GPU) → **79,7 s**, soit environ
+48 ms par image. Extrapolé à 8 s à 240 i/s (1 920 images) : **environ 92 s**, sous la cible de
+2 min du KPI §9. Résultats identiques à ceux du cache (3 tours, mêmes T_k, Δ_k, v_max et perte de
+rayon). Une seule mesure, sur une seule vidéo : pas encore un p95.
 
 **Suites ouvertes, documentées sans bloquer** :
 - **Hindelang** : T07b ne détecte aucun point bas → les 3 tours n'ont ni bornes ni T_k, Δ_k,
