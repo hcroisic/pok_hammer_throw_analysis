@@ -1763,7 +1763,8 @@ def test_detect_turns_nominal_three_turns_and_end_to_end_ca9() -> None:
     for center in (100, 292, 484, 676):
         _add_wrist_low_bump(positions, center=center, half_width=35, depth_px=25.0)
     # Tour 1 : lever 160, pose 240 ; Tour 2 : lever 352, pose 432 ;
-    # Tour 3 (CA9) : lever 586, pose 666 (10 img = 41,67 ms avant 676 -> 40 ms ± 1/240 s)
+    # Tour 3 (CA9) : lever 586, pose 666 (10 img = 41,67 ms avant 676 -> 40 ms ± 1/240 s).
+    # T07d : écart de levers 234/192 = 1,22 × le précédent, dans la bande de chaînage.
     _add_lift_bump(positions, 160, 240, height_px=25.0, image_height=image_size[1])
     _add_lift_bump(positions, 352, 432, height_px=25.0, image_height=image_size[1])
     _add_lift_bump(positions, 586, 666, height_px=25.0, image_height=image_size[1])
@@ -2547,15 +2548,9 @@ def test_detect_turns_ignores_trailing_empty_cycle_and_chained_recovery_steps() 
 
 
 # --- T07d : spécification de la décision unique « est-ce un tour ? » -------------------------
-# Tests rouges écrits avant la refonte (fiche .scratch/T07d-decision-unique-tour.md). Scénarios
+# Écrits rouges avant la refonte (fiche .scratch/T07d-decision-unique-tour.md). Scénarios
 # synthétiques à 240 i/s, appuis de 80 images, cadence nominale de 192 images (0,80 s) entre
-# levers. `strict=True` : un test qui passe fait échouer la suite, le marqueur est alors à retirer ;
-# `raises=AssertionError` : seule une assertion fausse compte comme échec attendu.
-_T07D_XFAIL = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,  # un plantage pendant la refonte doit rester rouge, pas « xfail »
-    reason="T07d : décision unique « est-ce un tour ? » par chaînage rythmique des appuis",
-)
+# levers.
 
 
 def _t07d_phase(liftoff: int, length: int = 80) -> SingleSupportPhase:
@@ -2582,7 +2577,6 @@ def _t07d_supports(result: TurnDetectionResult) -> list[SingleSupportPhase | Non
     return [t.support_phase for t in result.turns]
 
 
-@_T07D_XFAIL
 def test_t07d_a1_missed_support_after_first_low_point_keeps_preceding_chain() -> None:
     """A1 : levers 160/352/(544 raté)/736 au rythme de 192 img, points bas 508/700/892 ->
     4 tours, l'appui raté devenant un tour vide signalé (aujourd'hui : 1 tour)."""
@@ -2594,7 +2588,6 @@ def test_t07d_a1_missed_support_after_first_low_point_keeps_preceding_chain() ->
     assert result.turns[2].low_confidence
 
 
-@_T07D_XFAIL
 @pytest.mark.parametrize("low_point_frames", [[100], [100, 292]], ids=["lp100", "lp100_292"])
 def test_t07d_a2_n1_short_step_off_rhythm_is_not_a_turn(low_point_frames: list[int]) -> None:
     """A2 (C d'origine) et N1 : levers 160/352 au rythme de 192 img, puis un pas court
@@ -2608,7 +2601,6 @@ def test_t07d_a2_n1_short_step_off_rhythm_is_not_a_turn(low_point_frames: list[i
     assert result.turns[1].double_support_s is None
 
 
-@_T07D_XFAIL
 def test_t07d_n1_missed_closing_low_point_keeps_last_turn_in_rhythm() -> None:
     """N1 : moulinets (100, 340), entrée 600, points bas 792/984/1176(/1368), levers
     660/852/1044/1236 -> 4 tours avec ou sans le point bas de clôture 1368 ; sans lui, le dernier
@@ -2622,12 +2614,11 @@ def test_t07d_n1_missed_closing_low_point_keeps_last_turn_in_rhythm() -> None:
     assert without_closure.turns[-1].end_low_point is None
 
 
-@_T07D_XFAIL
 def test_t07d_a3_adding_closing_low_point_never_removes_turns() -> None:
     """A3 (monotonie) : points bas tous les 192 img, levers 160/736/928 (deux appuis ratés de
     suite en plein lancer). Ajouter le point bas de clôture 1060 ne doit retirer aucun appui des
-    tours (aujourd'hui : 4 tours sans lui, 2 avec, l'appui 160 étant perdu). Le nombre exact de
-    tours vides à inférer sur un trou de 3 × la cadence reste à trancher (fiche T07d)."""
+    tours (avant T07d : 4 tours sans lui, 2 avec, l'appui 160 étant perdu). Q2 : un trou de
+    3 × la cadence coupe la chaîne, l'appui 160 n'est un tour dans aucun des deux cas."""
     phases = [_t07d_phase(160), _t07d_phase(736), _t07d_phase(928)]
     without_closure = _t07d_turns(phases, [100 + 192 * i for i in range(5)], 1200)
     with_closure = _t07d_turns(phases, [100 + 192 * i for i in range(6)], 1200)
@@ -2636,6 +2627,380 @@ def test_t07d_a3_adding_closing_low_point_never_removes_turns() -> None:
     kept_with = [p for p in _t07d_supports(with_closure) if p is not None]
     assert kept_with == kept_without
     assert len(with_closure.turns) >= len(without_closure.turns)
+    # Q2 (décision 2026-12-15) : un trou de 3 × la cadence coupe la chaîne → tours 736 et 928
+    assert _t07d_supports(with_closure) == [phases[1], phases[2]]
+    assert _t07d_supports(without_closure) == [phases[1], phases[2]]
+
+
+@pytest.mark.parametrize(("step_length", "expected"), [(40, 2), (80, 4)])
+def test_t07d_q3_step_at_twice_the_cadence_after_last_turn(step_length: int, expected: int) -> None:
+    """Q3 / N2 (décision 2026-12-15) : levers 160/352 au rythme de 192 img, puis un appui en 760
+    (2,13 × la cadence, bande « appui raté »). Court (40 img < 0,8 × 80) : pas de récupération,
+    retiré avec le tour vide qui le précède → 2 tours. Durée normale (80 img) : tour 4 avec un
+    tour vide signalé avant lui → 4 tours."""
+    phases = [_t07d_phase(160), _t07d_phase(352), _t07d_phase(760, length=step_length)]
+
+    result = _t07d_turns(phases, [100, 292, 484, 676], 1000)
+
+    assert len(result.turns) == expected
+    if expected == 2:
+        assert _t07d_supports(result) == [phases[0], phases[1]]
+    else:
+        assert _t07d_supports(result) == [phases[0], phases[1], None, phases[2]]
+        assert result.turns[2].support_low_confidence
+
+
+def test_t07d_q2_two_supports_far_apart_without_cadence_keep_one_turn() -> None:
+    """Q2 / N4 (décision finale 2026-12-15, 2e relecture) : deux appuis seulement, 2,4 s d'écart,
+    aucun écart de tour mesurable. « Tour + appui raté + tour » est indiscernable de « pas
+    d'ajustement + tour » : la chaîne est coupée et le départage par points bas garde 736."""
+    phases = [_t07d_phase(160), _t07d_phase(736)]
+
+    result = _t07d_turns(phases, [900], 1000)
+
+    assert _t07d_supports(result) == [phases[1]]
+    assert result.turns[0].end_low_point is not None
+    assert result.turns[0].end_low_point.frame == 900
+
+
+@pytest.mark.parametrize(
+    "low_point_frames",
+    [[800, 992, 1184, 1376], [240, 520, 800, 992, 1184, 1376], [800, 896, 992, 1184, 1376]],
+    ids=["base", "moulinets", "parasite"],
+)
+def test_t07d_monotony_added_low_points_never_remove_supports(
+    low_point_frames: list[int],
+) -> None:
+    """Monotonie (relecture T07d) : appuis 860, 1052 et 1436 (l'appui 1244 raté). Ajouter des
+    points bas de moulinets ou un point bas parasite ne retire aucun appui. Le point bas 1376
+    clôt le tour vide (sans lui, l'appui 1436 serait un pas tardif non prouvé, 3e relecture H4)."""
+    phases = [_t07d_phase(860), _t07d_phase(1052), _t07d_phase(1436)]
+
+    result = _t07d_turns(phases, low_point_frames, 1700)
+
+    assert _t07d_supports(result) == [phases[0], phases[1], None, phases[2]]
+
+
+def test_t07d_isolated_steps_far_apart_are_not_chained_as_missed_supports() -> None:
+    """2e relecture (H-b) : trois pas isolés tous les 2,5 s, sans point bas : aucun écart de tour
+    n'est mesuré, donc aucun appui raté n'est inventé → un seul tour."""
+    phases = [_t07d_phase(f) for f in (160, 760, 1360)]
+
+    result = _t07d_turns(phases, [], 1600)
+
+    assert len(result.turns) == 1
+
+
+def test_t07d_recovery_step_at_1_35_cadence_without_closing_low_point_is_dropped() -> None:
+    """2e relecture (M-a) : 4 tours au rythme de 192 img, puis un pas de durée normale à
+    + 259 img (1,35 ×) sans point bas de clôture à ≤ 1,30 s : pas de récupération → 4 tours."""
+    phases = [_t07d_phase(f) for f in (160, 352, 544, 736, 995)]
+
+    result = _t07d_turns(phases, [100, 292, 484, 676, 868], 1400)
+
+    assert _t07d_supports(result) == phases[:4]
+
+
+def test_t07d_support_cut_in_three_fragments_is_one_support() -> None:
+    """2e relecture (M-c) : un appui découpé en 3 fragments (levers 160, 240, 250) ; le 3e est
+    à 90 img du 1er mais à 10 img du 2e : regroupement par le dernier membre → 3 tours."""
+    frag1 = _make_support_phase(160, 200, 180)
+    frag2 = _make_support_phase(240, 245, 242)
+    frag3 = _make_support_phase(250, 330, 290)
+    phases = [frag1, frag2, frag3, _t07d_phase(442), _t07d_phase(634)]
+
+    result = _t07d_turns(phases, [100, 292, 484, 676], 900)
+
+    assert len(result.turns) == 3
+    assert None not in _t07d_supports(result)
+
+
+def test_t07d_support_without_liftoff_keeps_the_rhythm() -> None:
+    """Ancre (relecture T07d) : un appui sans lever (lever masqué, pose 240) ne doit pas fausser
+    le rythme : son ancre est estimée à pose − durée médiane d'appui, pas à son pic → 3 tours."""
+    first = _make_support_phase(None, 240, 200)
+    phases = [first, _t07d_phase(352), _t07d_phase(544)]
+
+    result = _t07d_turns(phases, [100, 292, 484, 676], 800)
+
+    assert _t07d_supports(result) == phases
+
+
+def test_t07d_occluded_trailing_support_keeps_its_turn() -> None:
+    """Régression évitée (relecture T07d) : appuis 160 et 352, pieds illisibles sur 530..640,
+    là où tombe le lever suivant attendu (544) → un 3e tour vide signalé, borné 484 → 676."""
+    positions, timestamps, interpolated = _make_standing_sequence(800, fps=240.0)
+    occlusion = UnreadableInterval(530, 640, 530 / 240.0, 640 / 240.0, 110 / 240.0)
+    result = detect_turns(
+        SupportDetectionResult(
+            phases=[_t07d_phase(160), _t07d_phase(352)], unreadable_intervals=[occlusion]
+        ),
+        LowPointDetectionResult(
+            low_points=[_make_low_point(f) for f in (100, 292, 484, 676)],
+            unreadable_intervals=[],
+        ),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 3
+    last = result.turns[2]
+    assert last.support_phase is None
+    assert last.support_low_confidence
+    assert last.start_low_point is not None and last.start_low_point.frame == 484
+    assert last.end_low_point is not None and last.end_low_point.frame == 676
+
+
+def test_t07d_occlusion_until_end_of_video_adds_at_most_one_turn() -> None:
+    """2e relecture (H-a) : pieds illisibles de 530 jusqu'à la fin d'une vidéo de 4000 images :
+    au plus un tour vide est ajouté (prouvé ici par le point bas de clôture 676) → 3 tours."""
+    n = 4000
+    positions, timestamps, interpolated = _make_standing_sequence(n, fps=240.0)
+    occlusion = UnreadableInterval(530, n - 1, 530 / 240.0, (n - 1) / 240.0, (n - 531) / 240.0)
+    result = detect_turns(
+        SupportDetectionResult(
+            phases=[_t07d_phase(160), _t07d_phase(352)], unreadable_intervals=[occlusion]
+        ),
+        LowPointDetectionResult(
+            low_points=[_make_low_point(f) for f in (100, 292, 484, 676)],
+            unreadable_intervals=[],
+        ),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 3
+
+
+def test_t07d_occlusion_until_end_without_low_point_adds_no_turn() -> None:
+    """2e relecture (H-a) : même occlusion jusqu'à la fin mais sans point bas après 352 : rien ne
+    prouve un 3e tour (athlète sorti du champ après le lâcher) → 2 tours."""
+    n = 4000
+    positions, timestamps, interpolated = _make_standing_sequence(n, fps=240.0)
+    occlusion = UnreadableInterval(530, n - 1, 530 / 240.0, (n - 1) / 240.0, (n - 531) / 240.0)
+    result = detect_turns(
+        SupportDetectionResult(
+            phases=[_t07d_phase(160), _t07d_phase(352)], unreadable_intervals=[occlusion]
+        ),
+        LowPointDetectionResult(
+            low_points=[_make_low_point(f) for f in (100, 292, 484)], unreadable_intervals=[]
+        ),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 2
+
+
+def test_t07d_split_support_with_low_point_between_fragments_keeps_chain() -> None:
+    """3e relecture (H1, monotonie) : appui 544 découpé en (lever 544, —) et (—, pose 664). Un
+    point bas parasite en 600 entre les fragments ne doit pas couper la chaîne : l'appui est
+    recomposé (lever du fragment, pose de l'autre) → 5 tours avec ou sans le point bas 600."""
+    phases = [
+        _t07d_phase(160),
+        _t07d_phase(352),
+        _make_support_phase(544, None, 560),
+        _make_support_phase(None, 664, 620),
+        _t07d_phase(736),
+        _t07d_phase(928),
+    ]
+
+    for low_point_frames in ([100, 292, 484, 676, 868, 1060], [100, 292, 484, 600, 676, 868, 1060]):
+        result = _t07d_turns(phases, low_point_frames, 1300)
+        supports = _t07d_supports(result)
+        assert len(result.turns) == 5
+        assert phases[4] in supports and phases[5] in supports
+        assert supports[2] is not None and supports[2].liftoff_frame == 544
+
+
+def test_t07d_split_support_with_noise_liftoff_and_parasite_low_point_keeps_chain() -> None:
+    """4e relecture (H-a) : bruit de lever (510, —) avant le vrai fragment (544, —) + (—, 664),
+    et point bas parasite 600 qui empêche la fusion amont. La recomposition prend le lever le
+    plus tardif avant la pose (544), pas le plus tôt (510) → 5 tours avec ou sans le point bas."""
+    phases = [
+        _t07d_phase(160),
+        _t07d_phase(352),
+        _make_support_phase(510, None, 515),
+        _make_support_phase(544, None, 560),
+        _make_support_phase(None, 664, 620),
+        _t07d_phase(736),
+        _t07d_phase(928),
+    ]
+
+    for low_point_frames in ([100, 292, 484, 676, 868, 1060], [100, 292, 484, 600, 676, 868, 1060]):
+        result = _t07d_turns(phases, low_point_frames, 1300)
+        supports = _t07d_supports(result)
+        assert len(result.turns) == 5
+        assert phases[5] in supports and phases[6] in supports
+
+
+def test_t07d_full_parasite_support_closer_than_min_spacing_is_still_grouped() -> None:
+    """4e relecture (H-b) : appui complet parasite de 68 img (0,85 × la médiane) en 666, à 70 img
+    du vrai lever 736. La règle « deux appuis complets jamais regroupés » ne vaut qu'entre appuis
+    à ≥ 0,35 s l'un de l'autre : ici ils sont regroupés → 5 tours, 736 et 928 gardés."""
+    phases = [
+        _t07d_phase(160),
+        _t07d_phase(352),
+        _t07d_phase(544),
+        _make_support_phase(666, 734, 700),
+        _t07d_phase(736),
+        _t07d_phase(928),
+    ]
+
+    result = _t07d_turns(phases, [100, 292, 484, 676, 868, 1060], 1300)
+
+    supports = _t07d_supports(result)
+    assert len(result.turns) == 5
+    assert phases[4] in supports and phases[5] in supports
+
+
+def test_t07d_parasite_low_point_just_after_virtual_missed_turn_is_not_proof() -> None:
+    """4e relecture (M-a) : pas tardif à 2,20 × (1158) et point bas parasite en 960, 13 img après
+    le milieu supposé (947). La preuve du tour vide doit tomber près de sa clôture attendue
+    [milieu + 0,5 u ; dernier lever] → 4 tours, pas 6 (tour vide de 0,38 s < H8)."""
+    phases = [_t07d_phase(f) for f in (160, 352, 544, 736, 1158)]
+
+    result = _t07d_turns(phases, [100, 292, 484, 676, 868, 960], 1600)
+
+    assert _t07d_supports(result) == phases[:4]
+
+
+def test_t07d_missed_last_support_needs_low_point_proof() -> None:
+    """4e relecture (B-c) : la paire explicite du test de monotonie. Appuis 860, 1052, 1436 (1244
+    raté) : sans point bas qui clôt le tour vide, 1436 est un pas tardif non prouvé → 2 tours ;
+    avec 1376 → 4 tours. Un point bas ajouté n'a fait qu'ajouter des tours."""
+    phases = [_t07d_phase(860), _t07d_phase(1052), _t07d_phase(1436)]
+
+    without = _t07d_turns(phases, [800, 992, 1184], 1700)
+    with_proof = _t07d_turns(phases, [800, 992, 1184, 1376], 1700)
+
+    assert _t07d_supports(without) == phases[:2]
+    assert _t07d_supports(with_proof) == [phases[0], phases[1], None, phases[2]]
+
+
+def test_t07d_brief_foot_glitch_after_last_turn_adds_no_turn() -> None:
+    """3e relecture (H2) : pieds illisibles 20 img (920..940) après le dernier tour ; l'appui
+    attendu (928..1008) reste lisible à 85 % et aucun point bas ne clôt de tour → 4 tours."""
+    n = 1600
+    positions, timestamps, interpolated = _make_standing_sequence(n, fps=240.0)
+    glitch = UnreadableInterval(920, 940, 920 / 240.0, 940 / 240.0, 20 / 240.0)
+    result = detect_turns(
+        SupportDetectionResult(
+            phases=[_t07d_phase(f) for f in (160, 352, 544, 736)], unreadable_intervals=[glitch]
+        ),
+        LowPointDetectionResult(
+            low_points=[_make_low_point(f) for f in (100, 292, 484, 676, 868)],
+            unreadable_intervals=[],
+        ),
+        positions,
+        timestamps,
+        interpolated,
+    )
+
+    assert len(result.turns) == 4
+
+
+@pytest.mark.parametrize(
+    ("phases", "low_point_frames", "kept"),
+    [
+        (
+            [_t07d_phase(f, length=60) for f in (160, 360, 505, 610)]
+            + [_make_support_phase(557, 567, 562)],
+            [],
+            4,
+        ),
+        (
+            [_t07d_phase(f) for f in (160, 352, 544, 736)]
+            + [_make_support_phase(220, 225, 222), _make_support_phase(290, 295, 292)],
+            [100, 292, 484, 676, 868],
+            4,
+        ),
+    ],
+    ids=["bruit-entre-tours-courts", "deux-bruits-double-appui"],
+)
+def test_t07d_noise_fragment_never_merges_two_full_supports(
+    phases: list[SingleSupportPhase], low_point_frames: list[int], kept: int
+) -> None:
+    """3e relecture (H3) : un fragment de bruit entre deux appuis complets ne les fond pas en
+    un seul par regroupement « glissant » : deux appuis complets de durée normale = deux tours."""
+    ordered = sorted(phases, key=lambda p: p.peak_frame)
+    result = _t07d_turns(ordered, low_point_frames, 1100)
+
+    assert len(result.turns) == kept
+    assert all(s is not None and s.duration_s is not None and s.duration_s > 0.2
+               for s in _t07d_supports(result))
+
+
+@pytest.mark.parametrize("step_offset", [355, 422], ids=["1.85x", "2.20x"])
+def test_t07d_late_recovery_step_after_virtual_missed_support_is_dropped(step_offset: int) -> None:
+    """3e relecture (H4) : 4 tours à 192 img, puis un pas de durée normale à 1,85 × ou 2,20 × la
+    cadence, sans point bas pour clore ni le pas ni le tour vide supposé → 4 tours, pas 6."""
+    phases = [_t07d_phase(f) for f in (160, 352, 544, 736, 736 + step_offset)]
+
+    result = _t07d_turns(phases, [100, 292, 484, 676, 868], 1600)
+
+    assert _t07d_supports(result) == phases[:4]
+
+
+def test_t07d_short_step_removal_does_not_cascade_to_late_last_turn() -> None:
+    """3e relecture (M1) : dernier tour un peu tardif (800, 1,33 ×) puis pas court (1050,
+    40 img). Q3 retire le pas court ; la règle du pas tardif ne s'applique pas en cascade →
+    le tour 800 reste (N1 : un point bas de clôture manqué garde le dernier tour)."""
+    phases = [_t07d_phase(f) for f in (160, 352, 544, 800)] + [_t07d_phase(1050, length=40)]
+
+    result = _t07d_turns(phases, [100, 292, 484, 676], 1400)
+
+    assert _t07d_supports(result) == phases[:4]
+
+
+def test_t07d_adjustment_step_before_entry_does_not_steal_first_turn() -> None:
+    """Pas d'ajustement (relecture T07d) : appui 160 puis tours 448/640/832 au rythme de 192 img.
+    Le premier écart (288 img, 1,2 s) est plausible mais hors rythme de l'écart suivant
+    (192 / 288 = 0,67) : la chaîne se coupe avant 448, qui reste un tour → 3 tours."""
+    phases = [_t07d_phase(f) for f in (160, 448, 640, 832)]
+
+    result = _t07d_turns(phases, [388, 580, 772, 964], 1100)
+
+    assert _t07d_supports(result) == phases[1:]
+
+
+def test_t07d_turns_shortening_by_27_percent_stay_chained() -> None:
+    """Raccourcissement (relecture T07d) : écarts de levers 200, 145, 105 img (rapports 0,725) :
+    des tours qui raccourcissent vite restent une seule chaîne → 4 tours."""
+    phases = [_t07d_phase(f, length=60) for f in (160, 360, 505, 610)]
+
+    result = _t07d_turns(phases, [], 800)
+
+    assert _t07d_supports(result) == phases
+
+
+def test_t07d_equal_chains_are_separated_by_low_points() -> None:
+    """Choix de la chaîne (décision 2026-12-15) : deux chaînes de 2 appuis, coupées par un écart
+    de 2,85 × la cadence ; seule la seconde est entourée de points bas → elle est gardée."""
+    phases = [_t07d_phase(f) for f in (160, 352, 900, 1092)]
+
+    result = _t07d_turns(phases, [840, 1032, 1224], 1400)
+
+    assert _t07d_supports(result) == [phases[2], phases[3]]
+    assert [t.start_low_point.frame if t.start_low_point else None for t in result.turns] == [
+        840,
+        1032,
+    ]
+
+
+def test_t07d_two_supports_closer_than_min_spacing_are_one_support() -> None:
+    """Fragments (décision 2026-12-15) : deux appuis complets dont les levers sont à 70 img
+    (0,29 s < 0,35 s) sont un même appui découpé ; on garde le principal (le plus long)."""
+    short = _make_support_phase(160, 200, 180)
+    main = _make_support_phase(230, 310, 270)
+    nxt = _t07d_phase(422)
+
+    result = _t07d_turns([short, main, nxt], [100, 292, 484], 700)
+
+    assert _t07d_supports(result) == [main, nxt]
 
 
 # --- T07e (partie B) : R3 sur SupportDetectionResult.unreadable_intervals --------------------

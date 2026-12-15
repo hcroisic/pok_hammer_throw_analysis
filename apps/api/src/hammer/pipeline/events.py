@@ -24,10 +24,17 @@ from hammer.pipeline.config import (
     SUPPORT_MIN_PRE_LIFTOFF_SAMPLES,
     SUPPORT_PRE_LIFTOFF_WINDOW_S,
     SUPPORT_SAVGOL_WINDOW_S,
+    TURN_CHAIN_RATIO_MAX,
+    TURN_CHAIN_RATIO_MIN,
+    TURN_LAST_SUPPORT_MIN_RATIO,
+    TURN_LATE_STEP_RATIO,
     TURN_MAX_DURATION_S,
     TURN_MAX_ENTRY_GAP_S,
     TURN_MAX_SINGLE_SUPPORT_S,
     TURN_MIN_RELIABLE_RATIO,
+    TURN_MIN_SUPPORT_SPACING_S,
+    TURN_MISSED_RATIO_MAX,
+    TURN_MISSED_RATIO_MIN,
     TURN_UNREADABLE_RATIO_TOL,
 )
 from hammer.pipeline.pose import validate_positions_and_timestamps
@@ -1258,14 +1265,343 @@ def _select_primary_phase(phases: list[SingleSupportPhase]) -> SingleSupportPhas
     )
 
 
-def _collapse_fragmented_cycle_phases(
+_Slot = tuple[float, SingleSupportPhase | None]  # (ancre en s, appui ou None pour un tour vide)
+_RawTurn = tuple[HandLowPoint | None, HandLowPoint | None, SingleSupportPhase | None]
+
+
+def _median_support_duration_s(phases: list[SingleSupportPhase]) -> float | None:
+    durations = [p.duration_s for p in phases if p.duration_s is not None]
+    return float(np.median(durations)) if durations else None
+
+
+def _chain_anchor_time(phase: SingleSupportPhase, median_duration_s: float | None) -> float:
+    """Ancre de chaînage : le lever ; à défaut, pose − durée médiane d'appui (ou pic − moitié).
+
+    Comparer un écart mesuré depuis un pic à des écarts de lever à lever biaiserait le rythme
+    d'une demi-durée d'appui (~ 0,17 s, relecture T07d)."""
+    if phase.liftoff_time_s is not None:
+        return phase.liftoff_time_s
+    if median_duration_s is None:
+        return phase.peak_time_s
+    if phase.touchdown_time_s is not None:
+        return phase.touchdown_time_s - median_duration_s
+    return phase.peak_time_s - 0.5 * median_duration_s
+
+
+def _collapse_close_phases(
     phases: list[SingleSupportPhase],
+    min_spacing_s: float,
+    median_duration_s: float | None,
+    max_single_support_s: float,
 ) -> list[SingleSupportPhase]:
-    """Réduit à une phase unique un cycle où un fragment court accompagne une phase complète."""
-    complete = [p for p in phases if p.liftoff_frame is not None and p.touchdown_frame is not None]
-    if len(complete) == 1 and len(phases) > 1:
-        return [_select_primary_phase(phases)]
-    return phases
+    """Réduit à l'appui principal les appuis dont les ancres sont à moins de `min_spacing_s`
+    du dernier membre de leur groupe : un tour ne peut pas être aussi court, c'est un appui
+    découpé (en 2 fragments ou plus). Deux appuis complets de durée normale à au moins
+    `min_spacing_s` l'un de l'autre ne sont jamais dans le même groupe : ce sont deux tours
+    (3e relecture, H3 : un fragment de bruit entre eux ne doit pas les fondre par regroupement
+    « glissant »). Plus proches, ils restent regroupés (4e relecture, H-b)."""
+    groups: list[list[SingleSupportPhase]] = []
+    for phase in phases:
+        if (
+            groups
+            and (
+                _chain_anchor_time(phase, median_duration_s)
+                - _chain_anchor_time(groups[-1][-1], median_duration_s)
+                < min_spacing_s
+            )
+            and not (
+                _is_full_support(phase, median_duration_s)
+                and any(
+                    _is_full_support(p, median_duration_s)
+                    and _chain_anchor_time(phase, median_duration_s)
+                    - _chain_anchor_time(p, median_duration_s)
+                    >= min_spacing_s
+                    for p in groups[-1]
+                )
+            )
+        ):
+            groups[-1].append(phase)
+        else:
+            groups.append([phase])
+    return [_recompose_group(g, max_single_support_s) if len(g) > 1 else g[0] for g in groups]
+
+
+def _is_full_support(phase: SingleSupportPhase, median_duration_s: float | None) -> bool:
+    """Appui complet de durée normale (≥ `TURN_LAST_SUPPORT_MIN_RATIO` × la médiane)."""
+    return (
+        phase.duration_s is not None
+        and median_duration_s is not None
+        and phase.duration_s >= TURN_LAST_SUPPORT_MIN_RATIO * median_duration_s
+    )
+
+
+def _recompose_group(
+    group: list[SingleSupportPhase], max_single_support_s: float
+) -> SingleSupportPhase:
+    """Appui principal d'un groupe de fragments. S'il n'a pas de lever mais qu'un fragment du
+    groupe en a un avant sa pose (≤ `max_single_support_s`), l'appui est recomposé (lever du
+    fragment, pose du principal) : l'ancre de chaînage redevient le vrai lever (3e relecture,
+    H1 — un point bas entre les fragments empêche `_group_support_events` de les fusionner)."""
+    primary = _select_primary_phase(group)
+    if primary.liftoff_time_s is not None or primary.touchdown_time_s is None:
+        return primary
+    touchdown_s = primary.touchdown_time_s
+    lifts = [
+        p
+        for p in group
+        if p.liftoff_time_s is not None
+        and 0.0 < touchdown_s - p.liftoff_time_s <= max_single_support_s
+    ]
+    if not lifts:
+        return primary
+    # Lever le plus tardif avant la pose : un lever de bruit plus tôt ne doit pas allonger
+    # l'appui ni déplacer son ancre (4e relecture, H-a).
+    lift = max(lifts, key=lambda p: p.liftoff_time_s or 0.0)
+    assert lift.liftoff_time_s is not None
+    return SingleSupportPhase(
+        liftoff_frame=lift.liftoff_frame,
+        touchdown_frame=primary.touchdown_frame,
+        liftoff_time_s=lift.liftoff_time_s,
+        touchdown_time_s=touchdown_s,
+        duration_s=touchdown_s - lift.liftoff_time_s,
+        peak_frame=lift.peak_frame,
+        peak_time_s=lift.peak_time_s,
+        lifted_label=lift.lifted_label,
+        label_consistent=lift.label_consistent and primary.label_consistent,
+        has_interpolated_boundary=(
+            lift.has_interpolated_boundary or primary.has_interpolated_boundary
+        ),
+        has_internal_gap=True,
+    )
+
+
+def _in_chain_band(ratio: float) -> bool:
+    return TURN_CHAIN_RATIO_MIN <= ratio <= TURN_CHAIN_RATIO_MAX
+
+
+def _is_missed_ratio(ratio: float) -> bool:
+    return TURN_MISSED_RATIO_MIN <= ratio <= TURN_MISSED_RATIO_MAX
+
+
+def _build_support_chains(
+    phases: list[SingleSupportPhase],
+    anchors: list[float],
+    low_points: list[HandLowPoint],
+    max_turn_duration_s: float,
+) -> list[list[_Slot]]:
+    """Découpe les appuis (triés) en chaînes rythmiques (T07d, Q1 et Q2).
+
+    Dans une chaîne, chaque écart entre ancres est comparé à l'écart précédent (par tour) :
+    rapport dans la bande de chaînage → même chaîne ; dans la bande « appui raté » → un tour
+    vide est inséré au milieu ; sinon la chaîne est coupée.
+    Premier écart d'une chaîne (pas d'écart précédent) :
+    - plausible (≤ `max_turn_duration_s`) : gardé, sauf si l'écart suivant (plausible) est
+      trop court devant lui (rapport < bande) : pas d'ajustement avant l'entrée, coupure ;
+    - trop long : appui raté si son rapport à l'écart suivant plausible tombe dans la bande
+      « appui raté », ou, sans écart suivant plausible, s'il fait au plus
+      2 × `max_turn_duration_s` et qu'au moins deux points bas tombent entre les deux appuis
+      (preuve d'un tour entier entre eux, constat 2) ; sinon coupure.
+    Ici, un point bas ne sert qu'à **prouver** un appui raté : en ajouter un ne peut qu'allonger
+    une chaîne. Les autres usages des points bas (départage, pas tardif, occlusion de fin,
+    bornes) sont listés dans la formulation de la monotonie de la fiche T07d.
+    """
+    if not phases:
+        return []
+    gaps = [b - a for a, b in zip(anchors, anchors[1:], strict=False)]
+    chains: list[list[_Slot]] = [[(anchors[0], phases[0])]]
+    unit_s: float | None = None  # durée d'un tour dans la chaîne courante
+    for i, gap in enumerate(gaps):
+        nxt: _Slot = (anchors[i + 1], phases[i + 1])
+        missed: _Slot = (anchors[i] + 0.5 * gap, None)
+        if unit_s is None:
+            following = gaps[i + 1] if i + 1 < len(gaps) else None
+            if following is not None and following > max_turn_duration_s:
+                following = None
+            if gap <= max_turn_duration_s:
+                if following is not None and following / gap < TURN_CHAIN_RATIO_MIN:
+                    chains.append([nxt])
+                else:
+                    chains[-1].append(nxt)
+                    unit_s = gap
+            elif (following is not None and _is_missed_ratio(gap / following)) or (
+                following is None
+                and gap <= 2.0 * max_turn_duration_s
+                and sum(1 for lp in low_points if anchors[i] < lp.time_s < anchors[i + 1]) >= 2
+            ):
+                chains[-1].extend([missed, nxt])
+                unit_s = 0.5 * gap
+            else:
+                chains.append([nxt])
+            continue
+        ratio = gap / unit_s
+        if _in_chain_band(ratio):
+            chains[-1].append(nxt)
+            unit_s = gap
+        elif _is_missed_ratio(ratio):
+            chains[-1].extend([missed, nxt])
+            unit_s = 0.5 * gap
+        else:
+            chains.append([nxt])
+            unit_s = None
+    return chains
+
+
+def _select_turn_chain(
+    chains: list[list[_Slot]],
+    low_points: list[HandLowPoint],
+    max_entry_gap_s: float,
+    max_turn_duration_s: float,
+) -> list[_Slot]:
+    """Un lancer n'a qu'une suite de tours : la chaîne la plus longue (tours vides compris).
+    Égalité : celle qui a le plus de points bas autour d'elle, puis la plus tardive. Les autres
+    usages des points bas dans la décision (preuve d'appui raté, pas tardif, occlusion de fin)
+    ne peuvent qu'ajouter des tours : formulation de la monotonie dans la fiche T07d."""
+
+    def score(item: tuple[int, list[_Slot]]) -> tuple[int, int, int]:
+        idx, chain = item
+        lo = chain[0][0] - max_entry_gap_s
+        hi = chain[-1][0] + max_turn_duration_s
+        n_lp = sum(1 for lp in low_points if lo <= lp.time_s <= hi)
+        return (len(chain), n_lp, idx)
+
+    return max(enumerate(chains), key=score)[1] if chains else []
+
+
+def _drop_short_trailing_step(chain: list[_Slot], min_ratio: float) -> list[_Slot]:
+    """Q3 : le dernier appui est un pas de récupération s'il dure moins de `min_ratio` × la
+    médiane des autres appuis de la chaîne ; il part avec les tours vides qui le précèdent.
+    Un seul pas est retiré ; un dernier appui de durée inconnue est gardé."""
+    present = [p for _, p in chain if p is not None]
+    if len(present) < 2:
+        return chain
+    last = present[-1]
+    others = [p.duration_s for p in present[:-1] if p.duration_s is not None]
+    out = list(chain)
+    if (
+        last.duration_s is not None
+        and others
+        and last.duration_s < min_ratio * float(np.median(others))
+    ):
+        out.pop()
+        while out and out[-1][1] is None:
+            out.pop()
+    return out
+
+
+def _has_closing_low_point(
+    anchor_s: float, low_points: list[HandLowPoint], max_turn_duration_s: float
+) -> bool:
+    return any(anchor_s < lp.time_s <= anchor_s + max_turn_duration_s for lp in low_points)
+
+
+def _drop_unclosed_late_step(
+    chain: list[_Slot],
+    low_points: list[HandLowPoint],
+    late_ratio: float,
+    max_turn_duration_s: float,
+) -> list[_Slot]:
+    """Dernier appui arrivé tard : gardé seulement s'il a un point bas de clôture à
+    ≤ `max_turn_duration_s` ; sinon c'est un pas de récupération de durée normale (2e relecture
+    T07d, M-a). Un point bas ajouté ne peut qu'ajouter ce tour.
+
+    Tardif = écart > `late_ratio` × l'écart précédent, ou appui précédé d'un tour vide (appui raté
+    supposé : rapport ≥ 1,80 par construction, alors que les deux demi-écarts sont égaux). Dans ce
+    second cas, un point bas qui clôt le tour vide suffit aussi (3e relecture, H4)."""
+    if len(chain) < 3 or chain[-1][1] is None:
+        return chain
+    if chain[-2][1] is None:
+        # Preuve du tour vide : un point bas près de sa clôture attendue, dans
+        # [milieu + 0,5 u ; dernier lever] (4e relecture, M-a : pas un parasite juste après le
+        # milieu, qui ferait un tour vide plus court que H8).
+        half_s = chain[-1][0] - chain[-2][0]
+        proof = _has_closing_low_point(chain[-1][0], low_points, max_turn_duration_s) or any(
+            chain[-2][0] + 0.5 * half_s <= lp.time_s <= chain[-1][0] for lp in low_points
+        )
+    else:
+        last_gap = chain[-1][0] - chain[-2][0]
+        prev_gap = chain[-2][0] - chain[-3][0]
+        if prev_gap <= 0.0 or last_gap / prev_gap <= late_ratio:
+            return chain
+        proof = _has_closing_low_point(chain[-1][0], low_points, max_turn_duration_s)
+    if proof:
+        return chain
+    out = chain[:-1]
+    while out and out[-1][1] is None:
+        out.pop()
+    return out
+
+
+def _extend_over_occluded_supports(
+    chain: list[_Slot],
+    support_unreadable: list[UnreadableInterval],
+    low_points: list[HandLowPoint],
+    video_end_s: float,
+    median_duration_s: float | None,
+    max_turn_duration_s: float,
+) -> list[_Slot]:
+    """Ajoute en fin de chaîne **au plus un** tour vide (signalé) si le lever suivant attendu
+    (ancre + durée du dernier tour) tombe dans une zone illisible des pieds, et si :
+    - un point bas de clôture prouve le tour, ou
+    - la zone couvre au moins la moitié de l'appui attendu `[attendu, attendu + durée médiane]`
+      **et** se termine avant la fin de la vidéo.
+    Une zone illisible jusqu'à la fin (athlète sorti du champ, 2e relecture) ou une brève coupure
+    sur un appui resté lisible (3e relecture, H2) ne fabrique pas de tour."""
+    if len(chain) < 2:
+        return chain
+    unit_s = chain[-1][0] - chain[-2][0]
+    expected = chain[-1][0] + unit_s
+    if unit_s <= 0.0:
+        return chain
+    proven = _has_closing_low_point(expected, low_points, max_turn_duration_s)
+    for iv in support_unreadable:
+        if not iv.start_time_s <= expected <= iv.end_time_s:
+            continue
+        covered = False
+        if median_duration_s is not None and median_duration_s > 0.0:
+            overlap = min(iv.end_time_s, expected + median_duration_s) - expected
+            covered = overlap >= 0.5 * median_duration_s
+        if proven or (covered and iv.end_time_s < video_end_s):
+            return [*chain, (expected, None)]
+    return chain
+
+
+def _assign_turn_bounds(
+    chain: list[_Slot],
+    low_points: list[HandLowPoint],
+    max_entry_gap_s: float,
+    max_turn_duration_s: float,
+) -> list[_RawTurn]:
+    """Q5 : pose les points bas d'ouverture et de clôture de chaque tour de la chaîne.
+
+    Clôture (H12) : 1er point bas strictement après l'ancre, avant l'ancre suivante, à au plus
+    `max_turn_duration_s`. Ouverture : dernier point bas ≤ ancre et après l'ancre précédente ;
+    au 1er tour, à au plus `max_entry_gap_s`. Tour plus long que `max_turn_duration_s` : on
+    garde la clôture (Δ) et on retire l'ouverture. Les points bas ne retirent jamais un tour.
+    """
+    raw: list[_RawTurn] = []
+    for k, (anchor, slot) in enumerate(chain):
+        prev_anchor = chain[k - 1][0] if k > 0 else -np.inf
+        next_anchor = chain[k + 1][0] if k + 1 < len(chain) else np.inf
+        end_lp = next(
+            (
+                lp
+                for lp in low_points
+                if anchor < lp.time_s < next_anchor and lp.time_s - anchor <= max_turn_duration_s
+            ),
+            None,
+        )
+        start_candidates = [lp for lp in low_points if prev_anchor < lp.time_s <= anchor]
+        start_lp = start_candidates[-1] if start_candidates else None
+        if k == 0 and start_lp is not None and anchor - start_lp.time_s > max_entry_gap_s:
+            start_lp = None
+        if (
+            start_lp is not None
+            and end_lp is not None
+            and end_lp.time_s - start_lp.time_s > max_turn_duration_s
+        ):
+            start_lp = None
+        raw.append((start_lp, end_lp, slot))
+    return raw
 
 
 def _boundary_has_unreadable_excess(
@@ -1521,187 +1857,34 @@ def detect_turns(
     if not phases and not low_points:
         return TurnDetectionResult(turns=[], unreadable_intervals=merged_unreadable)
 
-    raw_turns: list[tuple[HandLowPoint | None, HandLowPoint | None, SingleSupportPhase | None]] = []
-    turns_started = False
-
-    if not low_points:
-        for idx, phase in enumerate(phases):
-            if idx > 0:
-                prev_anchor = _phase_anchor_time(phases[idx - 1])
-                if (_phase_anchor_time(phase) - prev_anchor) > max_turn_duration_s:
-                    break
-            raw_turns.append((None, None, phase))
-    else:
-        first_lp = low_points[0]
-
-        cycle_activity: list[bool] = []
-        for i in range(len(low_points) - 1):
-            lp_s, lp_e = low_points[i], low_points[i + 1]
-            has_ph = any(lp_s.time_s <= _phase_anchor_time(p) < lp_e.time_s for p in phases)
-            has_fg = any(
-                iv.end_frame >= lp_s.frame and iv.start_frame <= lp_e.frame
-                for iv in support_result.unreadable_intervals
-            )
-            cycle_activity.append(has_ph or has_fg)
-
-        first_cycle_idx = 0
-        for i in range(len(cycle_activity) - 3):
-            if (
-                not cycle_activity[i]
-                and not cycle_activity[i + 1]
-                and cycle_activity[i + 2]
-                and cycle_activity[i + 3]
-            ):
-                first_cycle_idx = i + 2
-
-        # 1. Phases précédant le 1er point bas : retenues si elles s'enchaînent jusqu'à
-        # first_lp et que le 1er cycle suivant est actif (ou qu'aucun cycle ultérieur n'est actif)
-        has_later_active = any(cycle_activity[first_cycle_idx:])
-        first_cycle_active = first_cycle_idx == 0 and (not has_later_active or cycle_activity[0])
-        raw_pre = [p for p in phases if _phase_anchor_time(p) < first_lp.time_s]
-        pre_entries: list[
-            tuple[HandLowPoint | None, HandLowPoint | None, SingleSupportPhase | None]
-        ] = []
-        if raw_pre and first_cycle_active:
-            next_anchor_t = first_lp.time_s
-            is_adjacent = True
-            for cand in reversed(raw_pre):
-                cand_t = _phase_anchor_time(cand)
-                gap_s = next_anchor_t - cand_t
-                if gap_s <= max_turn_duration_s:
-                    end_lp = first_lp if is_adjacent else None
-                    pre_entries.append((None, end_lp, cand))
-                    next_anchor_t = cand_t
-                    is_adjacent = False
-                elif not is_adjacent and gap_s <= 2.0 * max_turn_duration_s:
-                    # Un appui intermédiaire raté par T07a avant first_lp
-                    pre_entries.append((None, None, None))
-                    pre_entries.append((None, None, cand))
-                    next_anchor_t = cand_t
-                else:
-                    break
-            pre_entries.reverse()
-
-        for entry in pre_entries:
-            raw_turns.append(entry)
-            turns_started = True
-
-        # 2. Cycles [lp_i, lp_{i+1}] : invariant <= 1 lever par tour et durée <= max_turn_duration_s
-        for i in range(first_cycle_idx, len(low_points) - 1):
-            lp_start = low_points[i]
-            lp_end = low_points[i + 1]
-            span_s = lp_end.time_s - lp_start.time_s
-            raw_cycle_phases = [
-                p for p in phases if lp_start.time_s <= _phase_anchor_time(p) < lp_end.time_s
-            ]
-            cycle_phases = _collapse_fragmented_cycle_phases(raw_cycle_phases)
-
-            if span_s > max_turn_duration_s or len(cycle_phases) >= 2:
-                if len(cycle_phases) >= 2:
-                    for idx, phase in enumerate(cycle_phases):
-                        anchor_t = _phase_anchor_time(phase)
-                        s_lp: HandLowPoint | None = None
-                        if (
-                            idx == 0
-                            and (turns_started or (anchor_t - lp_start.time_s) <= max_entry_gap_s)
-                            and (anchor_t - lp_start.time_s) <= max_turn_duration_s
-                        ):
-                            s_lp = lp_start
-                        e_lp: HandLowPoint | None = None
-                        if (
-                            idx == len(cycle_phases) - 1
-                            and (lp_end.time_s - anchor_t) <= max_turn_duration_s
-                        ):
-                            e_lp = lp_end
-                        raw_turns.append((s_lp, e_lp, phase))
-                        turns_started = True
-                elif len(cycle_phases) == 1:
-                    phase = cycle_phases[0]
-                    anchor_t = _phase_anchor_time(phase)
-                    dist_start = anchor_t - lp_start.time_s
-                    dist_end = lp_end.time_s - anchor_t
-                    start_ok = dist_start <= max_turn_duration_s and (
-                        turns_started or dist_start <= max_entry_gap_s
-                    )
-                    end_ok = dist_end <= max_turn_duration_s
-                    s_lp = None
-                    e_lp = None
-                    if start_ok and end_ok:
-                        if dist_end <= dist_start:
-                            e_lp = lp_end
-                        else:
-                            s_lp = lp_start
-                    elif end_ok:
-                        e_lp = lp_end
-                    elif start_ok:
-                        s_lp = lp_start
-                    raw_turns.append((s_lp, e_lp, phase))
-                    turns_started = True
-                elif turns_started:
-                    raw_turns.append((None, None, None))
-                continue
-
-            if len(cycle_phases) == 1:
-                chosen = cycle_phases[0]
-                anchor_t = _phase_anchor_time(chosen)
-                s_lp = (
-                    lp_start
-                    if (turns_started or (anchor_t - lp_start.time_s) <= max_entry_gap_s)
-                    else None
-                )
-                raw_turns.append((s_lp, lp_end, chosen))
-                turns_started = True
-            elif turns_started:
-                has_foot_gap = any(
-                    iv.end_frame >= lp_start.frame and iv.start_frame <= lp_end.frame
-                    for iv in support_result.unreadable_intervals
-                )
-                has_subsequent_activity = any(cycle_activity[i + 1 :]) or any(
-                    _phase_anchor_time(p) >= lp_end.time_s for p in phases
-                )
-                if has_foot_gap or has_subsequent_activity:
-                    raw_turns.append((lp_start, lp_end, None))
-
-        # 3. Phases suivant le dernier point bas :
-        #    - si des tours fermés existent déjà et que les poignets sont lisibles sans nouveau
-        #      point bas, toute phase après last_lp (1 ou plusieurs pas) est de la récupération ;
-        #    - sinon (ex. Hindelang ou premier tour sans point bas de clôture), on retient la
-        #      chaîne contiguë (<= max_turn_duration_s).
-        has_closed_turns = any(s is not None and e is not None for s, e, _ in raw_turns)
-        last_lp = low_points[-1]
-        trailing_phases = [p for p in phases if _phase_anchor_time(p) >= last_lp.time_s]
-        if trailing_phases:
-            chained_trailing: list[SingleSupportPhase] = [trailing_phases[0]]
-            for cand in trailing_phases[1:]:
-                if (
-                    _phase_anchor_time(cand) - _phase_anchor_time(chained_trailing[-1])
-                ) <= max_turn_duration_s:
-                    chained_trailing.append(cand)
-                else:
-                    break
-
-            first_trailing = chained_trailing[0]
-            end_frame_est = (
-                first_trailing.touchdown_frame
-                if first_trailing.touchdown_frame is not None
-                else first_trailing.peak_frame
-            )
-            has_wrist_gap = any(
-                iv.end_frame >= last_lp.frame and iv.start_frame <= end_frame_est
-                for iv in low_point_result.unreadable_intervals
-            )
-            is_post_release_recovery = has_closed_turns and not has_wrist_gap
-            if not is_post_release_recovery:
-                s_lp = (
-                    last_lp
-                    if (_phase_anchor_time(first_trailing) - last_lp.time_s) <= max_entry_gap_s
-                    else None
-                )
-                raw_turns.append((s_lp, None, first_trailing))
-                turns_started = True
-                for cand in chained_trailing[1:]:
-                    raw_turns.append((None, None, cand))
-
+    # Décision unique (T07d) : quels appuis sont des tours se décide sur les appuis seuls
+    # (chaîne rythmique) ; les points bas ne posent ensuite que les bornes.
+    median_duration_s = _median_support_duration_s(phases)
+    phases = _collapse_close_phases(
+        phases, TURN_MIN_SUPPORT_SPACING_S, median_duration_s, max_single_support_s
+    )
+    anchors = [_chain_anchor_time(p, median_duration_s) for p in phases]
+    order = sorted(range(len(phases)), key=lambda i: anchors[i])
+    phases = [phases[i] for i in order]
+    anchors = [anchors[i] for i in order]
+    chains = _build_support_chains(phases, anchors, low_points, max_turn_duration_s)
+    chain = _select_turn_chain(chains, low_points, max_entry_gap_s, max_turn_duration_s)
+    trimmed = _drop_short_trailing_step(chain, TURN_LAST_SUPPORT_MIN_RATIO)
+    if len(trimmed) == len(chain):
+        # Pas de cascade (3e relecture, M1) : si Q3 vient de retirer le pas de récupération,
+        # le dernier tour restant n'est pas soumis à la règle du pas tardif.
+        trimmed = _drop_unclosed_late_step(
+            chain, low_points, TURN_LATE_STEP_RATIO, max_turn_duration_s
+        )
+    chain = _extend_over_occluded_supports(
+        trimmed,
+        support_result.unreadable_intervals,
+        low_points,
+        float(timestamps[-1]) if len(timestamps) else 0.0,
+        median_duration_s,
+        max_turn_duration_s,
+    )
+    raw_turns = _assign_turn_bounds(chain, low_points, max_entry_gap_s, max_turn_duration_s)
     if not raw_turns:
         return TurnDetectionResult(turns=[], unreadable_intervals=merged_unreadable)
 

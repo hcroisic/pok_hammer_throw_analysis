@@ -112,6 +112,30 @@ TURN_MAX_DURATION_S: float = 1.30
 # observés) : empêche de fusionner deux fragments d'appui appartenant à des tours différents.
 TURN_MAX_SINGLE_SUPPORT_S: float = 0.65
 
+# T07d (décisions du 2026-12-15, fiche .scratch/T07d-decision-unique-tour.md) : chaînage
+# rythmique des appuis. Écart minimal entre deux levers (s) : en dessous, deux appuis sont un même
+# appui découpé (un tour dure au moins ~0,45 s, H8).
+TURN_MIN_SUPPORT_SPACING_S: float = 0.35
+# Rapport écart / écart précédent pour rester dans la chaîne (sans unité). Large : les tours
+# raccourcissent (Hindelang 0,77, jusqu'à ~0,72 toléré), le lever glisse d'un tour à l'autre (CA9 à
+# 1,22) et ±1 image à 60 i/s fait déjà ±15 % ; le pas de récupération (1,68) reste dehors et le
+# pas court du scénario C est retiré par Q3 (durée), pas par cette bande. Relecture T07d.
+TURN_CHAIN_RATIO_MIN: float = 0.70
+TURN_CHAIN_RATIO_MAX: float = 1.40
+# Rapport pour un appui raté par T07a (un tour vide inséré) : A1 à 2,00 ; le pas de récupération
+# à 1,68 (constat 4) en sort. Au-delà de 2,30, la chaîne est coupée (Q2 : moulinets, pas isolé).
+TURN_MISSED_RATIO_MIN: float = 1.80
+TURN_MISSED_RATIO_MAX: float = 2.30
+# Q3 : le dernier appui d'une chaîne est un pas de récupération s'il dure moins de cette fraction
+# de la médiane des autres appuis (pas de 40-60 img contre 80 ; Hindelang 65/71 = 0,92 gardé).
+# Réutilisé par `_is_full_support` (events.py) : un appui d'au moins cette fraction de la médiane
+# est « complet de durée normale » et n'est pas regroupé avec un autre à ≥ 0,35 s (T07d, H3).
+TURN_LAST_SUPPORT_MIN_RATIO: float = 0.8
+# Dernier appui arrivé tard (écart > 1,15 × le précédent) : gardé seulement avec un point bas de
+# clôture (pas de récupération de durée normale à 1,3-1,4 × ; 2e relecture T07d). CA9 (1,22) a
+# son point bas de clôture et reste un tour.
+TURN_LATE_STEP_RATIO: float = 1.15
+
 # Seuil minimal de proportion d'images finies sur le support temporel propre à chaque métrique
 # (R3) : en dessous, le drapeau de faible confiance de la métrique passe à True.
 TURN_MIN_RELIABLE_RATIO: float = 0.80
