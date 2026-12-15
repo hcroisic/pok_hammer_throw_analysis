@@ -8,6 +8,7 @@ source de la vidéo.
 - Le hook `protect-files.sh` bloque toute écriture de l'agent ici, pour qu'un test rouge
   ne soit jamais « réparé » en changeant la valeur attendue.
 - Pas de vidéo dans git (vie privée) : uniquement les annotations.
+- `hand_low_points` : liste triée sans doublon des numéros d'image (indexés à 0, cadence `capture_fps`) où les mains passent par leur point bas à chaque tour (touche `b` dans `hammer annotate`). Liste vide `[]` si aucun point bas n'est visible ou annoté.
 
 Format suggéré (`<video>.json`) :
 

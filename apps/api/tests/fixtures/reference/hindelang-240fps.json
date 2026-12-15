@@ -1,0 +1,11 @@
+{
+  "video": "hindelang-240fps",
+  "source": "Hindelang 240 fps",
+  "capture_fps": 240.0,
+  "right_foot": [
+    {"touchdown": null, "takeoff": 1482},
+    {"touchdown": 1556, "takeoff": 1669},
+    {"touchdown": 1735, "takeoff": 1816},
+    {"touchdown": 1877, "takeoff": null}
+  ]
+}

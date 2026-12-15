@@ -62,7 +62,7 @@ Cinq besoins fonctionnels et neuf exigences chiffrées cadrent le MVP. Les seuil
 | --- | --- | --- |
 | Qualité d'entrée | 120 à 240 images/s ; trépied à hauteur de hanche, sans suivre le mouvement ; mise au point et exposition verrouillées ; en journée. Sous 120 images/s, le timing des appuis est marqué « imprécis » | Entraîneuse : à 240 images/s, une image dure environ 4 ms, à 60 c'est trop grossier ; protocole de recherche à 60 images/s et 1/1600 s dans [Frontiers, 2024](https://www.frontiersin.org/journals/bioengineering-and-biotechnology/articles/10.3389/fbioe.2024.1449465/full) |
 | Réactivité | `POST /analyses` répond en moins de 2 s après la fin de l'envoi | Cours de System design, duel 3 : ne pas bloquer une requête |
-| Temps de traitement | Un lancer de 8 s à 240 images/s (1 920 images) analysé en moins de 2 min (p95) sur le PC de développement, sans GPU, modèle Heavy | Spike du sprint 0 (T03) : environ 46 ms par image sur une vidéo en 640×360 (à remesurer en 1080p), soit environ 1 min 30 s. Le modèle Full ne sera testé que si la cible n'est pas tenue sur les vidéos à 240 images/s |
+| Temps de traitement | Un lancer de 8 s à 240 images/s (1 920 images) analysé en moins de 2 min (p95) sur le PC de développement, sans GPU, modèle Heavy | Spike du sprint 0 (T03) : environ 46 ms par image en 640×360. Mesuré en 1080p le 2026-12-15 (`hammer analyze --no-cache`, `reference-01`) : 79,7 s pour 1 661 images, soit environ 48 ms par image et environ 92 s extrapolés pour 8 s à 240 images/s (une seule mesure, pas encore un p95). Le modèle Full ne sera testé que si la cible n'est pas tenue sur les vidéos à 240 images/s |
 | Qualité des données | Aucun trou de plus de 100 ms interpolé ; 100 % des points interpolés signalés | Section 5 |
 | Exactitude des calculs | Vitesse à ± 1 %, avance du pied droit à ± 1 image, rayon à ± 1 cm sur trajectoires synthétiques | Tests unitaires (section 8) |
 | Capacité | Vidéo ≤ 30 s réelles et ≤ 300 Mo ; une analyse à la fois | Usage d'un club : un lancer, moulinets compris, tient en quelques secondes |
@@ -130,8 +130,8 @@ R7 est née du détecteur de trou du cours : le critère CA2 ne se rattachait à
 | CA1 | UC1 | R4 | l'API démarrée | je dépose une vidéo MP4 de 8 s à 120 images/s | je reçois `202` et un identifiant en moins de 2 s après l'envoi ; la page affiche « En file » |
 | CA2 | UC1 | R7 | aucune analyse en cours | je dépose un fichier `.txt` | l'API répond `415`, l'écran affiche « Format non supporté (MP4 ou MOV) » et aucune analyse n'est créée |
 | CA3 | UC2 | R4 | une analyse au statut `processing` | le traitement se termine | la page passe à « Terminée » sans rechargement, en moins de 2 s, et le suivi s'arrête |
-| CA4 | UC3 | R1, R2 | une vidéo à 120 images/s où le poignet droit est masqué 6 images (50 ms) | l'analyse se termine | ces 6 images sont interpolées, hachurées sur la courbe et marquées `interpolated: true` |
-| CA5 | UC3 | R2, R3 | un masquage de 40 images (333 ms) | l'analyse se termine | la courbe est interrompue, aucune valeur n'est inventée et le tour concerné porte « faible confiance » |
+| CA4 | UC3 | R1, R2 | une vidéo à 120 images/s où le poignet droit est masqué 6 images (trou de 58 ms, de la dernière image fiable avant à la première après) | l'analyse se termine | ces 6 images sont interpolées, hachurées sur la courbe et marquées `interpolated: true` |
+| CA5 | UC3 | R2, R3 | un masquage de 40 images (trou de 342 ms) | l'analyse se termine | la courbe est interrompue, aucune valeur n'est inventée et le tour concerné porte « faible confiance » |
 | CA6 | UC4 | R1 | une analyse terminée | je lis la vidéo | le squelette suit l'athlète avec au plus 1 image de décalage ; les points interpolés sont en orange |
 | CA7 | UC5 | R6 | une analyse terminée | je la supprime | `GET /analyses/{id}` répond `404` et le fichier vidéo n'existe plus |
 | CA8 | UC3 | Exactitude | un poignet synthétique sur un cercle de 0,60 m à 2 tr/s, échantillonné à 120 images/s | on calcule sa vitesse | on obtient 7,54 m/s à ± 1 % |
@@ -163,6 +163,8 @@ Six étapes transforment la vidéo en métriques. La simulation ci-dessous montr
 **Hypothèses de la simulation** : poignet sur un cercle de 0,60 m autour du bassin, plan incliné de 35°, 2,5 tr/s, sans bruit. C'est un cas favorable : sur de vraies vidéos, l'erreur sera plus grande.
 
 **Validation sur vraies vidéos (sprint 1)** : sur des passages bien suivis (visibilité > 0,9), effacer artificiellement des trous de 20 à 200 ms, interpoler, puis comparer à la position d'origine. La courbe obtenue fixe le seuil final, aujourd'hui 100 ms. Les poses du pied droit sont comparées de même à un repérage manuel, image par image, sur une vidéo.
+
+**Résultat (T09, 2026-12-10) et décision (2026-12-11)** : en repère monde (relatif au bassin), l'erreur médiane reste sous 2 cm jusqu'à ~ 70 ms pour les pieds, ~ 55 ms pour les épaules et ~ 30 ms seulement pour les poignets (6,6 cm à 100 ms). Le seuil de 100 ms est **conservé pour la détection des événements** (poses, levers, points bas), qui date des instants : en coordonnées image, l'erreur d'interpolation à 100 ms vaut 0,4 % de tibia pour les pieds, vingt fois moins que le plus petit seuil d'appui, et 4,7 % de tibia pour les poignets, trois fois moins que la proéminence minimale d'un point bas (15 %). En revanche, **la vitesse des mains et le rayon excluent les images où un poignet est interpolé** (sections 6.3 et 6.4). Détail : `.scratch/T09-validation-seuils.md`.
 
 ## 6. Les métriques, dans l'ordre de l'entraîneuse
 
@@ -200,7 +202,11 @@ v(t) = \left\lVert \frac{d\,\mathbf{P}_m}{dt}(t) \right\rVert \quad [\mathrm{m/s
 - La dérivée vient du filtre de Savitzky-Golay (étape 5). C'est une vitesse relative au bassin : elle mesure la rotation des bras autour du corps.
 - Synthèse : maximum de chaque tour, qui doit croître d'un tour à l'autre.
 - Le chiffre préféré de l'entraîneuse est la vitesse de la boule en fin de tour ; elle part à 27–28 m/s chez les finalistes mondiaux ([Brian Mac](https://brianmac.co.uk/hammer/index.htm)). La suivre demande l'option C3, l'estimer l'option C2.
-- Ordre de grandeur attendu pour les mains : environ 9 m/s avec les hypothèses de la simulation.
+- Ordre de grandeur **mesuré** (rejeu T07f/T07g, 2026-12-15, 3 vidéos, 240 et 120 i/s) : maximum par tour de **5,2 à 7,3 m/s** (2 vidéos : Hindelang n'a pas de point bas, donc pas de valeur par tour) ; maximum ponctuel sur toute la vidéo de **6,2 à 8,2 m/s** à 240 i/s (8,6 m/s pour Hindelang décimé à 120 i/s), toujours sur des images vues par **un seul poignet** (biais possible jusqu'à + 17 %, H13). Les « environ 9 m/s » de la simulation initiale ne sont pas atteints ; aucune mesure ne donne 12 m/s. À revoir sur des lancers plus rapides (athlètes confirmés).
+- **Images exclues (décision T09, 2026-12-11)** : la vitesse n'est calculée que sur les images où aucun des deux poignets n'est interpolé (`interpolated[:, 15] | interpolated[:, 16]` faux). Les autres images de Pₘ sont mises à NaN avant le filtre de Savitzky-Golay, comme les trous de plus de 100 ms (R2, CA5) ; le taux d'images fiables qui en résulte décide de la mention « faible confiance » (R3). Exception provisoire quand un seul poignet est fiable : voir la puce « Un seul poignet visible » ci-dessous. Raison : sur un trou de 100 ms, un poignet interpolé s'écarte au plus de 6,6 cm de sa position (médiane), donc Pₘ d'environ 3,3 cm ; pour le poignet, 2 cm ne sont tenus que jusqu'à ~ 30 ms, pour Pₘ jusqu'à ~ 60 ms. Le plafond de 2 cm porte ici sur le poignet (choix le plus strict).
+- **Conséquence pour CA4** : CA4 demande que les 6 images interpolées du poignet soient « hachurées sur la courbe ». Avec cette règle, les courbes de vitesse et de rayon sont **interrompues** sur ces images (comme en CA5) ; seule une courbe de position du poignet pourrait les montrer hachurées. CA4 est à réécrire avant la recette (tâche 14) : voir T07f.
+- **Un seul poignet visible (décision provisoire T07f, 2026-12-15, en attente de l'entraîneuse).** Pₘ n'est jamais reconstruit depuis un seul poignet (3 à 11 cm d'erreur mesurés en T09, jamais sous 2 cm). Quand un seul poignet est fiable, la vitesse est celle **de ce poignet**, calculée sur ses propres segments, signalée (`wrist_source`) et comptée non fiable pour R3. Écart au plus ω·d/2 (1,3 à 1,8 m/s à 2,5 tr/s), sans doute bien moins si le segment entre les poignets est tangentiel (hypothèse H13, à mesurer). Si l'entraîneuse préfère « pas de vitesse », ces images passent à NaN.
+- **Bords de fenêtre** : la vitesse n'est donnée que si la fenêtre entière de 0,10 s tient dans un segment valide ; à moins d'une demi-fenêtre d'un bord de segment, elle vaut NaN (non fiable pour R3).
 
 ### 6.4 Rayon de giration et pertes de rayon
 
@@ -212,6 +218,7 @@ R_{\mathrm{bras}}(t) = \left\lVert \mathbf{P}_m(t) - \tfrac{1}{2}\big(\mathbf{P}
 - L'app voit la partie bras, R\_bras. Le rayon complet s'estime en ajoutant la longueur du marteau L, au plus 1,215 m chez les hommes, si bras et câble restent alignés.
 - Une perte de rayon, c'est R\_bras qui baisse dans le tour : les bras plient ou tirent, la boule tourne sur un cercle plus petit, donc moins vite (v = ωr). Le seuil d'alerte, en centimètres, se fixe avec l'entraîneuse.
 - Synthèse : moyenne par tour et plus forte perte, avec l'instant où elle survient.
+- **Images exclues** : celles où un poignet ou une épaule est interpolé ou manquant (décision T07f, 2026-12-15 : les épaules interpolées restent sous 2 cm jusqu'à ~ 55 ms seulement, T09). Pas de rayon depuis un seul poignet : il décale R\_bras de d/2 = 8,5 à 11,5 cm, l'ordre de grandeur des pertes recherchées.
 
 ### 6.5 Devancer le marteau (X-factor, option exploratoire)
 
@@ -286,6 +293,13 @@ Réponse de `GET /analyses/{id}`, avec des valeurs d'exemple :
   "error": null
 }
 ```
+
+**Précisions du Jalon 1 (T07g, 2026-12-15)**, reprises par `hammer analyze` dans `summary.json` :
+
+- `handsSpeedMaxMs` vaut des **m/s** malgré son nom (à renommer `handsSpeedMaxMps` au sprint 2, avec le front) ; `rightFootLeadMs` en ms, `radiusLossMaxCm` en cm ; une valeur non mesurable vaut `null`, jamais 0.
+- `quality` porte sur les **images des tours fermés** (du 1er point bas d'ouverture au dernier de clôture ; toute la vidéo s'il n'y en a aucun) : `reliableRatio` = part des images où la vitesse vient des **deux poignets non interpolés** ; `interpolatedRatio` = part des images où au moins un point utile (épaules, poignets, jambes, pieds) est interpolé ; `longestGapMs` = plus longue suite d'images où un poignet manque ; `timingPrecisionMs` = 1 image (R9) ; `imprecise` = cadence < 120 i/s (R9).
+- **R3 composite** : un tour est « faible confiance » dès qu'une de ses métriques l'est (durée, appui, Δ, vitesse, rayon) ou que son pied levé contredit la latéralité (H1, T07h) ; `lowConfidenceReasons` dit lesquelles. La confiance globale est `low` si un tour l'est, s'il n'y a aucun tour, ou en cas d'inversion gauche/droite globale. Sur les vidéos du sprint 1, tout est `low` à cause de la vitesse et du rayon (`speed`, `radius`), faute d'images où les deux poignets sont fiables (`reliableRatio` 0,11 à 0,22, H13) : à revoir avec l'entraîneuse (question 8).
+- `series.json` : `interpolated` est un masque **par courbe** (`handsSpeed` : poignets ; `radius` : poignets et épaules ; `rightFootHeight` : talons et pointes), R1.
 
 Les types TypeScript du front (`Analysis`, `Kpis`, `Series`) se déduisent de ce JSON, comme `BoardData` au sprint 1 du cours Web.
 
@@ -378,7 +392,7 @@ Sept KPI disent si le POK a réussi ; chacun a une cible et une action prévue s
 | Produit | Part d'images fiables par lancer, ni interpolées ni exclues | ≥ 85 % | Passer à 120 images/s ou changer l'angle de la caméra |
 | Produit | L'entraîneuse et deux athlètes retrouvent seuls le tour où le pied droit se pose trop tard | 3 testeurs sur 3, sans aide | Annoter les courbes par tour, simplifier la page |
 | Technique | Temps de traitement, p95 | < 2 min pour un lancer de 8 s à 240 images/s, modèle Heavy | Réduire l'entrée à 720p ; passer au modèle Full seulement si la cible n'est toujours pas tenue à 240 images/s |
-| Technique | Erreur d'interpolation médiane (masquage artificiel, trous ≤ 100 ms) | ≤ 2 cm | Baisser le seuil de trou maximal |
+| Technique | Erreur d'interpolation médiane (masquage artificiel, trous ≤ 100 ms) | ≤ 2 cm | Baisser le seuil de trou maximal, ou exclure les points interpolés des métriques de position. Mesure T09 à 100 ms : **non tenu** (poignets 6,6 cm, épaules 4,0 cm, pieds 2,6 cm) ; décision : poignets exclus de la vitesse et du rayon (section 6.3) |
 | Technique | Temps de réponse de `POST /analyses`, hors envoi | < 2 s | Vérifier que rien de lourd ne tourne dans la requête |
 | Technique | Écart entre poses du pied détectées et repérées à la main | ≤ 2 images, soit 8 ms à 240 images/s | Revoir les seuils de détection, ou filmer de côté |
 
@@ -389,14 +403,15 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 | # | Bloc | Tâche | Estimé (h) | Réel (h) | Statut |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Sprint 0 — Démarrage | Dépôt, squelettes API et front, Docker Compose, `AGENTS.md` | 0,5 |  | Fait |
-| 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 |  | À faire |
+| 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 | à compléter | Fait : 2 lancers à Luminy le 7 déc., 240 i/s, **dans l'axe, caméra au ras du sol** (et non de côté) ; plus Hindelang (240 i/s, en ligne) |
 | 3 | Sprint 0 — Démarrage | Spike MediaPipe : part d'images visibles à travers le filet, pieds compris, temps de traitement, inversions ; go/no-go | 1 |  | Fait : go conditionnel (poignets sous le seuil de 70 % : au tournage, au moins un poignet visible sur ≥ 80 % des images à ± 0,1 s des points bas ; filet et niveau de caméra à vérifier aussi) |
-| 4 | Sprint 1 — Pipeline | Pose 3D et détection des occlusions (M2) | 2 |  | À faire |
-| 5 | Sprint 1 — Pipeline | Correction des inversions gauche/droite (S1) | 1 |  | À faire |
-| 6 | Sprint 1 — Pipeline | Interpolation par spline et marquage (M3) | 1 |  | À faire |
-| 7 | Sprint 1 — Pipeline | Poses et levers du pied droit, points bas, métriques par tour (M4) | 2,5 |  | À faire |
-| 8 | Sprint 1 — Pipeline | Repérage manuel des appuis sur une vidéo, image par image | 0,5 |  | À faire |
-| 9 | Sprint 1 — Pipeline | Validation : masquage artificiel, écart au repérage manuel, seuils finaux | 1 |  | À faire |
+| 4 | Sprint 1 — Pipeline | Pose 3D et détection des occlusions (M2) | 2 |  | Fait |
+| 5 | Sprint 1 — Pipeline | Correction des inversions gauche/droite (S1) | 1 |  | Fait pour les échanges brutaux ; miroir face/dos reporté à la tâche 7 (rôle des pieds) |
+| 6 | Sprint 1 — Pipeline | Interpolation par spline et marquage (M3) | 1 |  | Fait |
+| 7 | Sprint 1 — Pipeline | Poses et levers du pied droit, points bas, métriques par tour (M4) | 2,5 | à compléter | Fait (T07a à T07h, Jalon 1 `hammer analyze`) ; en attente de l'entraîneuse : levers (+3 à +9 images, H7), sens de rotation (H2), H1, H11, H12, H14 |
+| 8 | Sprint 1 — Pipeline | Repérage manuel des appuis sur une vidéo, image par image | 0,5 | à compléter | Fait (T08 : Hindelang, 2 passages ; puis validation et reference-01 en T09) |
+| 9 | Sprint 1 — Pipeline | Validation : masquage artificiel, écart au repérage manuel, seuils finaux | 1 | à compléter | Fait (T09, décisions du 2026-12-11 : seuils gelés, interpolation option (c)) ; levers non tenus (H7) |
+| 9b | Sprint 1 — Hors estimation | T05b (inversions à 120 i/s), T06b, T07d (décision unique de tour, 4 relectures), T07e (R8 et R3 sur les appuis), T07f (vitesse et rayon), T07g (`hammer analyze`), T07h (ancrage H1) | 0 | à compléter | Fait ; c'est le dépassement du sprint 1 |
 | 10 | Sprint 2 — Application | API, tâche de fond, SQLite, cadence de capture, codes d'erreur (M1) | 2,5 |  | À faire |
 | 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 |  | À faire |
 | 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 |  | À faire |
@@ -406,6 +421,8 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 | 16 | Clôture | Rétrospective et README | 0,5 |  | À faire |
 
 Total : 2,5 h de démarrage, 8 h de pipeline, 7,5 h d'application et 2 h de clôture, soit 20 h.
+
+**Point au 2026-12-15 (fin du sprint 1)** : le Jalon 1 est atteint (`uv run python -m hammer analyze lancer.mp4 --capture-fps 240` écrit `summary.json`, `series.json`, `landmarks.json` et `curves.png` dans `data/<id>/`). La colonne « Réel (h) » est **à compléter par l'étudiant** (les dates de commit ne donnent pas les heures). Le pipeline a largement dépassé ses 8 h : la ligne 9b regroupe les tickets nés des relectures et de la validation (T05b, T06b, T07d à T07h), non estimés. **Coupes proposées au sprint 2**, dans l'ordre prévu par le tableau des risques : S3 (suppression d'une analyse, tâche 13) d'abord, puis S2 (vidéo avec squelette, tâche 12) si le retard dépasse 2 h ; le MVP garde M1 (API) et M5 (tableau par tour et courbes). La validation (tâches 8 et 9) est faite et n'est pas coupée. Les réponses de l'entraîneuse (questions 1 à 11 du registre, priorité H1, H12, H14, H11) peuvent encore changer le découpage en tours, sans changer l'architecture.
 
 - **Jalon 1, fin du sprint 1** : `python -m hammer analyze lancer.mp4` produit la synthèse en JSON et les courbes. Le parcours Do-IT prévoit 3 ou 4 jalons par temps pour présenter ses POK à la promotion ([syllabus](https://syllabus.centrale-med.fr/plugins/odf-web/odf/_content/course-parcours-do-it-developpement-et-organisation-en-it-2-fr-fr-fr/Parcours%20DO-IT%20_%20D%C3%A9veloppement%20et%20Organisation%20en%20IT.pdf)).
 - **Jalon 2, fin du sprint 2** : démo de bout en bout dans le navigateur.
@@ -421,6 +438,7 @@ Le risque principal est la qualité de la pose sur un athlète qui tourne vite. 
 | Pas de caméra à 120-240 images/s sous la main | Matériel | Mode ralenti d'un téléphone récent, le tien ou celui d'un coéquipier ; sinon des vidéos en ligne dont la cadence de capture est indiquée |
 | Ralenti exporté à 30 images/s | Durées de tour de plusieurs secondes | Cadence de capture déclarée à l'envoi (règle R8) |
 | MediaPipe perd l'athlète ou inverse gauche et droite à chaque tour | Spike : moins de 70 % d'images visibles sur poignets, épaules, hanches et pieds | Correction par continuité (S1), puis un autre angle ; en dernier recours, un modèle 2D (YOLO-pose, RTMPose), le timing des appuis restant mesurable |
+| MediaPipe met l'athlète en miroir face/dos : squelette cohérent, gauche et droite échangés sur tout le corps, sans saut | T05 : aucun échange détecté alors que le spike voit les pieds inversés (Tokyo, images 85 à 135) ; visibilité du nez à 1,0 de dos | Identifier le pied droit par son rôle : chez un droitier, le pied gauche pivote au sol, le droit se lève et se repose à chaque tour (mouvement vertical, insensible au miroir), avec le repérage des appuis (tâche 7) |
 | Filet devant l'objectif | Visibilité basse, squelette instable | Mise au point verrouillée sur l'athlète ; comparer vue de côté et vue de derrière au spike |
 | Lumière : nuit vers 17 h en novembre | Ralenti sombre et bruité | Filmer en journée, en pleine lumière |
 | Flou de bougé | Visibilité basse sur les poignets aux vitesses élevées | Ralenti à 240 images/s, obturation rapide |
@@ -446,6 +464,15 @@ L'entraîneuse a répondu à cinq questions sur six, et ses réponses ont réord
 | Un seul chiffre par tour | La vitesse de la boule en fin de tour, en hausse à chaque tour ; à défaut, la durée du double appui | Durées des appuis et des tours (6.2), vitesse des mains (6.3), vitesse de la boule en option (C2, C3) |
 | Filmer | 120 à 240 images/s ; trépied à hauteur de hanche, mise au point et exposition verrouillées ; hors de la cage, à 2 ou 3 m du filet ; de côté pour les appuis, de derrière pour les tours ; en journée. Le cercle de 2,135 m sert d'échelle. Pas de caméra à 120-240 images/s disponible pour l'instant | Exigences d'entrée (section 2), règles R8 et R9, calibration en option (C4), risques (section 11) |
 | Tester l'app à la fin, consentement des athlètes | Pas encore de réponse | À redemander avant le tournage |
+
+**Après le tournage du 7 décembre 2026 à Luminy** (réponses transmises par l'étudiant le 8 décembre 2026)
+
+| Question | Réponse | Ce que ça change dans la fiche |
+| --- | --- | --- |
+| Une caméra au ras du sol, à l'arrière du cercle, dans l'axe du lancer, suffit-elle pour juger les appuis du pied droit ? | Oui. Ce qui compte : voir les poignets et les pieds **à partir du premier tour** ; pendant les moulinets, peu importe | Le critère de tournage (pieds et au moins un poignet ≥ 80 % des images) se mesure à partir du premier tour, pas sur toute la vidéo ; la frontière moulinet / premier tour reste à fixer (question de H6, `docs/hypotheses-metier.md`). Vue de côté non obligatoire pour les appuis (déduit de sa réponse). **À reporter** : section 2 (caméra « à hauteur de hanche, de côté »), KPI « images fiables » de la section 9 (≥ 85 % « par lancer » : à partir du 1er tour ?) |
+| Ce placement (aucun filet visible entre la caméra et l'athlète) respecte-t-il la sécurité ? | Oui | Placement accepté pour les prochains tournages ; la visibilité à travers le filet reste non testée. **À reporter** : consigne de sécurité de la section 11 (« derrière le filet ») |
+
+**Hypothèses à faire valider** : les suppositions métier prises en cours de route (rôle des pieds, point bas, écart des pieds…) et les questions à poser sont tenues dans `docs/hypotheses-metier.md`.
 
 **À ton tuteur : le périmètre**
 

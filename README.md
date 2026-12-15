@@ -30,6 +30,16 @@ Docker Desktop (*Settings → Resources → WSL integration*). Le dossier `data/
 conteneur de l'API, jamais copié dans l'image : les vidéos restent sur la machine. Le modèle
 MediaPipe (`pose_landmarker_heavy.task`) y est attendu dans `data/models/`.
 
+## Repérage manuel des appuis (tâche 8)
+
+```bash
+cd apps/api && uv run python -m hammer annotate ../../data/videos/<video>.mp4 --capture-fps 240
+```
+
+Lecteur image par image, en local seulement (pas dans Docker : il ouvre une fenêtre). Sous WSL,
+la fenêtre Qt de `cv2` demande deux bibliothèques système absentes d'une Ubuntu minimale :
+`sudo apt-get install -y libsm6 libice6` (dans un vrai terminal, pour le mot de passe).
+
 ## Où trouver quoi
 
 - Cadrage (besoins, règles, critères) : `docs/cadrage.md`

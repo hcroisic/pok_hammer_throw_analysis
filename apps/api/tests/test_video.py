@@ -67,9 +67,7 @@ class FakeCapture:
         pass
 
 
-def fake_video(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, frames: float, fps: float
-) -> Path:
+def fake_video(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, frames: float, fps: float) -> Path:
     monkeypatch.setattr(hammer.video.cv2, "VideoCapture", lambda _: FakeCapture(frames, fps))
     path = tmp_path / "fausse.mp4"
     path.write_bytes(b"")
