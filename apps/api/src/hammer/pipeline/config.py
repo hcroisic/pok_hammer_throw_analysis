@@ -136,6 +136,10 @@ TURN_LAST_SUPPORT_MIN_RATIO: float = 0.8
 # son point bas de clôture et reste un tour.
 TURN_LATE_STEP_RATIO: float = 1.15
 
+# T07h (ancrage H1) : au-delà de cette part des tours avec appui dont le pied levé contredit la
+# latéralité déclarée, la séquence entière est signalée comme inversée gauche/droite (sans unité).
+ANCHORING_MAX_MISMATCH_RATIO: float = 0.5
+
 # Seuil minimal de proportion d'images finies sur le support temporel propre à chaque métrique
 # (R3) : en dessous, le drapeau de faible confiance de la métrique passe à True.
 TURN_MIN_RELIABLE_RATIO: float = 0.80

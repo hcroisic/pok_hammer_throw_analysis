@@ -10,8 +10,10 @@ from hammer.pipeline.events import (
     SingleSupportPhase,
     SupportDetectionResult,
     TurnDetectionResult,
+    TurnMetrics,
     UnreadableInterval,
     _estimate_pre_liftoff_level,
+    check_handedness_anchoring,
     detect_hand_low_points,
     detect_single_support_phases,
     detect_turns,
@@ -2930,8 +2932,10 @@ def test_t07d_noise_fragment_never_merges_two_full_supports(
     result = _t07d_turns(ordered, low_point_frames, 1100)
 
     assert len(result.turns) == kept
-    assert all(s is not None and s.duration_s is not None and s.duration_s > 0.2
-               for s in _t07d_supports(result))
+    assert all(
+        s is not None and s.duration_s is not None and s.duration_s > 0.2
+        for s in _t07d_supports(result)
+    )
 
 
 @pytest.mark.parametrize("step_offset", [355, 422], ids=["1.85x", "2.20x"])
@@ -3461,3 +3465,115 @@ def test_t07e_a3_touchdown_inside_unreadable_gap_does_not_fuse_phases(fps: float
     assert second.liftoff_frame is None and second.touchdown_frame is not None
     assert abs(timestamps[first.liftoff_frame] - lift_s) <= 1.0 / 120.0 + 1e-9
     assert abs(timestamps[second.touchdown_frame] - down_s) <= 1.0 / 120.0 + 1e-9
+
+# --- T07h : ancrage absolu H1 (pied levé contre latéralité déclarée) ------------------------
+
+
+def _t07h_turn(index: int, lifted: Literal["left", "right"] | None) -> TurnMetrics:
+    """Tour synthétique : appui levé du côté `lifted`, ou tour vide si `None`."""
+    support = None
+    if lifted is not None:
+        base = _make_support_phase(100 * index, 100 * index + 80, 100 * index + 40)
+        support = SingleSupportPhase(
+            liftoff_frame=base.liftoff_frame,
+            touchdown_frame=base.touchdown_frame,
+            liftoff_time_s=base.liftoff_time_s,
+            touchdown_time_s=base.touchdown_time_s,
+            duration_s=base.duration_s,
+            peak_frame=base.peak_frame,
+            peak_time_s=base.peak_time_s,
+            lifted_label=lifted,
+            label_consistent=True,
+            has_interpolated_boundary=False,
+        )
+    return TurnMetrics(
+        turn_index=index,
+        start_low_point=None,
+        end_low_point=None,
+        support_phase=support,
+        duration_s=None,
+        single_support_s=None,
+        double_support_s=None,
+        delta_s=None,
+        phi_ratio=None,
+        duration_low_confidence=False,
+        support_low_confidence=lifted is None,
+        delta_low_confidence=False,
+        has_interpolated_event=False,
+    )
+
+
+def test_t07h_nominal_right_handed_turns_raise_no_flag() -> None:
+    turns = [_t07h_turn(k, "right") for k in (1, 2, 3)]
+
+    check = check_handedness_anchoring(turns, "right")
+
+    assert check.expected_label == "right"
+    assert check.mismatched_turns == []
+    assert not check.global_inversion
+
+
+def test_t07h_one_inverted_turn_is_flagged_without_global_inversion() -> None:
+    turns = [_t07h_turn(1, "right"), _t07h_turn(2, "left"), _t07h_turn(3, "right")]
+
+    check = check_handedness_anchoring(turns, "right")
+
+    assert check.mismatched_turns == [2]
+    assert not check.global_inversion
+
+
+def test_t07h_all_inverted_turns_mean_global_inversion() -> None:
+    """Échange miroir global laissé par T05 : tous les appuis sont « left » chez un droitier."""
+    turns = [_t07h_turn(k, "left") for k in (1, 2, 3)]
+
+    check = check_handedness_anchoring(turns, "right")
+
+    assert check.mismatched_turns == [1, 2, 3]
+    assert check.global_inversion
+
+
+def test_t07h_half_inverted_is_not_global_inversion() -> None:
+    """Seuil strict : il faut plus de la moitié des tours avec appui en désaccord."""
+    turns = [_t07h_turn(1, "right"), _t07h_turn(2, "left")]
+
+    check = check_handedness_anchoring(turns, "right")
+
+    assert check.mismatched_turns == [2]
+    assert not check.global_inversion
+
+
+def test_t07h_left_handed_thrower_with_left_supports_raises_no_flag() -> None:
+    turns = [_t07h_turn(k, "left") for k in (1, 2, 3)]
+
+    check = check_handedness_anchoring(turns, "left")
+
+    assert check.expected_label == "left"
+    assert check.mismatched_turns == []
+    assert not check.global_inversion
+
+
+def test_t07h_empty_turns_are_ignored() -> None:
+    """Un tour vide (appui raté, T07d) n'a pas de pied levé : ni accord ni désaccord."""
+    turns = [_t07h_turn(1, "right"), _t07h_turn(2, None), _t07h_turn(3, "left")]
+
+    check = check_handedness_anchoring(turns, "right")
+
+    assert check.mismatched_turns == [3]
+    assert not check.global_inversion
+
+
+def test_t07h_no_turns_raise_no_flag() -> None:
+    check = check_handedness_anchoring([], "right")
+
+    assert check.mismatched_turns == []
+    assert not check.global_inversion
+
+
+def test_t07h_check_does_not_modify_turns() -> None:
+    turns = [_t07h_turn(k, "left") for k in (1, 2)]
+    before = list(turns)
+
+    check_handedness_anchoring(turns, "right")
+
+    assert turns == before
+

@@ -6,6 +6,7 @@ from numpy.typing import NDArray
 from scipy.signal import find_peaks, savgol_filter
 
 from hammer.pipeline.config import (
+    ANCHORING_MAX_MISMATCH_RATIO,
     LOW_POINT_MAX_OFFSET_DRIFT_TIBIA,
     LOW_POINT_MAX_SINGLE_WRIST_S,
     LOW_POINT_MIN_DISTANCE_S,
@@ -1788,6 +1789,45 @@ def _compute_turn_confidence_flags(
         )
 
     return duration_low_conf, support_low_conf, delta_low_conf
+
+
+@dataclass(frozen=True)
+class HandednessCheck:
+    """Contrôle d'ancrage H1 (T07h) : pied levé des tours contre latéralité déclarée."""
+
+    expected_label: Literal["left", "right"]
+    mismatched_turns: list[int]  # turn_index des tours dont le pied levé contredit H1
+    global_inversion: bool  # plus de la moitié des tours avec appui en désaccord
+
+
+def check_handedness_anchoring(
+    turns: list[TurnMetrics],
+    handedness: Literal["right", "left"],
+    *,
+    max_mismatch_ratio: float = ANCHORING_MAX_MISMATCH_RATIO,
+) -> HandednessCheck:
+    """Signale les tours dont le pied levé contredit la latéralité du lanceur (H1, T07h).
+
+    Droitier : le pied droit se lève à chaque tour ; gaucher : le gauche (H1, H2). Un tour sans
+    appui (tour vide, T07d) n'entre pas dans le compte. `global_inversion` signale un échange
+    miroir gauche/droite laissé par T05 sur toute la séquence (plus de `max_mismatch_ratio` des
+    tours avec appui en désaccord). Lecture seule : ni bornes ni durées ne changent.
+    """
+    expected: Literal["left", "right"] = "right" if handedness == "right" else "left"
+    with_support = [t for t in turns if t.support_phase is not None]
+    mismatched = [
+        t.turn_index
+        for t in with_support
+        if t.support_phase is not None and t.support_phase.lifted_label != expected
+    ]
+    global_inversion = bool(with_support) and (
+        len(mismatched) > max_mismatch_ratio * len(with_support)
+    )
+    return HandednessCheck(
+        expected_label=expected,
+        mismatched_turns=mismatched,
+        global_inversion=global_inversion,
+    )
 
 
 def detect_turns(
