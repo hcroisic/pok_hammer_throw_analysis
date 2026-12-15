@@ -2914,3 +2914,185 @@ def test_t07e_b7_window_clipped_to_video_bounds() -> None:
     assert res_gap.turns[0].support_low_confidence is True
     assert res_gap.turns[0].delta_low_confidence is True
     assert res_gap.turns[0].duration_low_confidence is False
+
+
+# --- T07e (partie A réduite) : invariance de cadence sur appui traversé par une zone illisible ---
+
+
+@pytest.mark.parametrize("fps", [120.0, 240.0])
+def test_t07e_a1_mid_support_toe_gap_with_visible_heel_fuses_consistently(fps: float) -> None:
+    """A1 : avec talon droit visible et élevé pendant un trou de pointe de 0,15 s au milieu
+    d'un appui de 0,35 s, T07a fusionne en une seule phase et l'écart entre 240 et 120 i/s
+    reste borné par un pas de la cadence la plus basse (1/120 s)."""
+    image_size = (432, 320)
+    n_frames = round(1.20 * fps)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        n_frames, fps=fps, image_size=image_size
+    )
+    _add_lift_bump(
+        positions, round(0.40 * fps), round(0.75 * fps), height_px=25.0, image_height=image_size[1]
+    )
+
+    gap_mask = (timestamps > 0.50) & (timestamps < 0.65)
+    positions[gap_mask, RIGHT_FOOT_INDEX] = np.nan
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 1
+    phase = result.phases[0]
+    assert phase.liftoff_frame is not None
+    assert phase.touchdown_frame is not None
+    assert phase.lifted_label == "right"
+    assert abs(timestamps[phase.liftoff_frame] - 0.40) <= 1.0 / 120.0 + 1e-9
+    assert abs(timestamps[phase.touchdown_frame] - 0.75) <= 1.0 / 120.0 + 1e-9
+
+
+def test_t07e_a1_direct_cadence_invariance_between_120_and_240_fps() -> None:
+    """B1 / R8 : compare directement les instants détectés à 240 i/s et à 120 i/s sur la même
+    chronologie en secondes (écart <= 1/120 s)."""
+    image_size = (432, 320)
+    phases_by_fps: dict[float, list[SingleSupportPhase]] = {}
+    ts_by_fps: dict[float, NDArray[np.float64]] = {}
+
+    for fps in (240.0, 120.0):
+        n_frames = round(1.20 * fps)
+        positions, timestamps, interpolated = _make_standing_sequence(
+            n_frames, fps=fps, image_size=image_size
+        )
+        _add_lift_bump(
+            positions,
+            round(0.40 * fps),
+            round(0.75 * fps),
+            height_px=25.0,
+            image_height=image_size[1],
+        )
+        gap_mask = (timestamps > 0.50) & (timestamps < 0.65)
+        positions[gap_mask, RIGHT_FOOT_INDEX] = np.nan
+
+        res = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+        assert len(res.phases) == 1
+        phases_by_fps[fps] = res.phases
+        ts_by_fps[fps] = timestamps
+
+    p240 = phases_by_fps[240.0][0]
+    p120 = phases_by_fps[120.0][0]
+    assert p240.liftoff_frame is not None and p120.liftoff_frame is not None
+    assert p240.touchdown_frame is not None and p120.touchdown_frame is not None
+
+    t_lift_240 = float(ts_by_fps[240.0][p240.liftoff_frame])
+    t_lift_120 = float(ts_by_fps[120.0][p120.liftoff_frame])
+    t_down_240 = float(ts_by_fps[240.0][p240.touchdown_frame])
+    t_down_120 = float(ts_by_fps[120.0][p120.touchdown_frame])
+
+    assert abs(t_lift_240 - t_lift_120) <= 1.0 / 120.0 + 1e-9
+    assert abs(t_down_240 - t_down_120) <= 1.0 / 120.0 + 1e-9
+
+
+@pytest.mark.parametrize("fps", [120.0, 240.0])
+def test_t07e_a2_split_support_fragments_rejoin_in_detect_turns(fps: float) -> None:
+    """A2 : vérifie le recollement dans `detect_turns` de deux fragments `(lever, None)` +
+    `(None, pose)` produits par T07a lorsque le talon est manquant sur la zone."""
+    image_size = (432, 320)
+    n_frames = round(1.80 * fps)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        n_frames, fps=fps, image_size=image_size
+    )
+    _add_lift_bump(
+        positions, round(0.55 * fps), round(0.90 * fps), height_px=25.0, image_height=image_size[1]
+    )
+
+    gap_mask = (timestamps > 0.67) & (timestamps < 0.79)
+    positions[gap_mask, RIGHT_FOOT_INDEX] = np.nan
+    positions[gap_mask, RIGHT_HEEL] = np.nan
+
+    supports = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+    assert len(supports.phases) == 2
+    assert supports.phases[0].liftoff_frame is not None
+    assert supports.phases[0].touchdown_frame is None
+    assert supports.phases[1].liftoff_frame is None
+    assert supports.phases[1].touchdown_frame is not None
+
+    low_points = LowPointDetectionResult(
+        low_points=[
+            _make_low_point(round(0.30 * fps), fps),
+            _make_low_point(round(1.15 * fps), fps),
+        ],
+        unreadable_intervals=[],
+    )
+    turns = detect_turns(supports, low_points, positions, timestamps, interpolated)
+
+    assert len(turns.turns) == 1
+    turn = turns.turns[0]
+    assert turn.support_phase is not None
+    assert turn.support_phase.liftoff_frame == supports.phases[0].liftoff_frame
+    assert turn.support_phase.touchdown_frame == supports.phases[1].touchdown_frame
+    assert turn.single_support_s == pytest.approx(0.35, abs=1.0 / 120.0 + 1e-9)
+    assert turn.support_low_confidence is True
+
+
+def test_t07e_a2_t06_gap_threshold_boundary_240_vs_120_fps() -> None:
+    """A2 (frontière T06) : un trou de talon de 0,1000 s (24/240) est interpolé par T06 à 240 i/s,
+    tandis qu'un trou de ~0,1083 s (13/120 > 0,10 s) reste NaN et scinde l'appui à 120 i/s."""
+    from hammer.pipeline.interpolation import interpolate_short_gaps
+
+    image_size = (432, 320)
+
+    # 240 i/s : 24 pas = 0,1000 s -> interpolé par T06 -> une seule phase
+    n240 = round(1.50 * 240.0)
+    pos240, ts240, interp240 = _make_standing_sequence(n240, fps=240.0, image_size=image_size)
+    _add_lift_bump(pos240, round(0.40 * 240.0), round(0.75 * 240.0), 25.0, image_height=320)
+    s240 = round(0.50 * 240.0)
+    e240 = s240 + 24
+    assert ts240[e240] - ts240[s240] == pytest.approx(0.10, abs=1e-9)
+    pos240[s240 + 1 : e240, [RIGHT_HEEL, RIGHT_FOOT_INDEX]] = np.nan
+    filled240, mask240 = interpolate_short_gaps(pos240, ts240)
+    res240 = detect_single_support_phases(filled240, ts240, mask240, image_size)
+    assert len(res240.phases) == 1
+
+    # 120 i/s : 13 pas = 0,1083 s > 0,10 s -> non interpolé -> deux fragments ouverts
+    n120 = round(1.50 * 120.0)
+    pos120, ts120, interp120 = _make_standing_sequence(n120, fps=120.0, image_size=image_size)
+    _add_lift_bump(pos120, round(0.40 * 120.0), round(0.75 * 120.0), 25.0, image_height=320)
+    s120 = round(0.50 * 120.0)
+    e120 = s120 + 13
+    assert ts120[e120] - ts120[s120] > 0.10
+    pos120[s120 + 1 : e120, [RIGHT_HEEL, RIGHT_FOOT_INDEX]] = np.nan
+    filled120, mask120 = interpolate_short_gaps(pos120, ts120)
+    res120 = detect_single_support_phases(filled120, ts120, mask120, image_size)
+    assert len(res120.phases) == 2
+
+
+@pytest.mark.parametrize("fps", [120.0, 240.0])
+def test_t07e_a3_touchdown_inside_unreadable_gap_does_not_fuse_phases(fps: float) -> None:
+    """A3 (garde-fou) : pointe illisible sur ]0,50 ; 0,70 s[, talon lisible qui prouve le pied
+    levé au bord du trou puis se repose au sol sur [0,55 ; 0,65 s] (pose de 0,10 s) avant de
+    remonter. Seule `_heel_proves_continuity` refuse la fusion : la pointe n'a aucune image
+    lisible dans l'écart et le talon donne une preuve positive. Mutation vérifiée à la main
+    (2026-12-15) : garde forcée à True → une seule phase fusionnée, ce test échoue."""
+    image_size = (432, 320)
+    n_frames = round(1.30 * fps)
+    positions, timestamps, interpolated = _make_standing_sequence(
+        n_frames, fps=fps, image_size=image_size
+    )
+    lift_s = 0.25
+    down_s = 0.95
+    _add_lift_bump(
+        positions,
+        round(lift_s * fps),
+        round(down_s * fps),
+        height_px=35.0,
+        image_height=image_size[1],
+    )
+    toe_gap = (timestamps > 0.50) & (timestamps < 0.70)
+    positions[toe_gap, RIGHT_FOOT_INDEX] = np.nan
+    heel_down = (timestamps >= 0.55) & (timestamps <= 0.65)
+    positions[heel_down, RIGHT_HEEL, 1] = 300.0 / image_size[1]  # talon au sol
+
+    result = detect_single_support_phases(positions, timestamps, interpolated, image_size)
+
+    assert len(result.phases) == 2
+    first, second = result.phases
+    assert first.liftoff_frame is not None and first.touchdown_frame is None
+    assert second.liftoff_frame is None and second.touchdown_frame is not None
+    assert abs(timestamps[first.liftoff_frame] - lift_s) <= 1.0 / 120.0 + 1e-9
+    assert abs(timestamps[second.touchdown_frame] - down_s) <= 1.0 / 120.0 + 1e-9

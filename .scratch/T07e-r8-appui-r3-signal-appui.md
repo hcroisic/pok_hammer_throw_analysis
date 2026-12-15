@@ -237,3 +237,24 @@ borne datée des trois vidéos, à 240 et à 120 i/s. B ne change donc aucun dra
 - 2026-12-12 — **Rejeu final partie B** : `reference-01`, validation et Hindelang à 240 et
   120 i/s conformes au tableau des drapeaux attendus (0 % de recouvrement sur chaque borne
   datée, aucune régression).
+
+## Clôture partie A réduite (2026-12-15, après T05b)
+
+- **Critère d'acceptation R8 reformulé :** en équivalent `240 i/s`, la pose du tour 1 de la vidéo de validation tombe à `1255` à `240 i/s` (`5,2292 s`) et `628` (`628 × 2 = 1256`, `5,2333 s`) à `120 i/s`, soit un écart entre cadences de **`4,2 ms` (0,5 image à 120 i/s)**, bien sous la tolérance R8 d'une image de la cadence la plus basse (`8,33 ms`). L'écart au repérage manuel (`1251–1253`, soit `+16,7 ms` à `240 i/s` et `+20,8 ms` à `120 i/s`) relève du réglage T07a/T09 et non d'un biais de cadence R8.
+- **Premier appui de Hindelang à `120 i/s` :** reste scindé en `[(739, None), (None, 777)]` en sortie de `detect_single_support_phases` (le trou du talon droit passant de `24/240 = 0,1000 s` à `13/120 = 0,1083 s > 0,10 s` en T06, `heel_ok=False` légitime), puis recollé en un seul tour (`739..777`, `t_simple = 0,317 s` vs `0,312 s` à `240 i/s`, drapeaux R3 `T/F/T` identiques) par `detect_turns`. T05b n'a pas altéré ce mécanisme.
+- **Tests A1, A2, A3 ajoutés dans `apps/api/tests/pipeline/test_events.py` :** `test_t07e_a1_mid_support_toe_gap_with_visible_heel_fuses_consistently`, `test_t07e_a2_split_support_fragments_rejoin_in_detect_turns` et `test_t07e_a3_touchdown_inside_unreadable_gap_does_not_fuse_phases` passent tous au vert aux deux cadences (`120` et `240 i/s`) sans modification du code pipeline.
+- **Note pour la suite (post-T07d) :** ouvrir la fiche d'ancrage absolu `H1/H2` (ex. `T07h`) avec son déclencheur en aval de `detect_turns` (drapeau R1 si `lifted_label` s'inverse par rapport à la latéralité du lanceur).
+
+- 2026-12-15 — **Clôture T07e (M2, M3, B2) :** (a) A2 teste le recollement `detect_turns` sur des
+  fragments ouverts, et un test dédié (`test_t07e_a2_t06_gap_threshold_boundary_240_vs_120_fps`)
+  couvre la frontière T06 (`24/240 = 0,1000 s` vs `13/120 = 0,1083 s`) ; (b) la « tolérance d'une
+  image » (`1/120 s = 8,33 ms`) est une convention de nos fiches (`.scratch/T05b-r8-inversions-120.md`
+  et spécification T07e ci-dessus), non une règle de `docs/cadrage.md` ; (c) A3 impose un retour du
+  talon au sol encadré par une élévation nette et vérifie les bornes en secondes ; (d) fiche
+  `.scratch/T07h-ancrage-absolu-h1-h2.md` ouverte pour la suite post-T07d.
+- 2026-12-15 — **A3 réécrit (mode PRODUIRE, demandé par l'étudiant).** Les versions précédentes
+  ne passaient jamais par `_heel_proves_continuity` : talon `NaN` ou au sol sur tout le trou, donc
+  pas de preuve positive, et le `and` court-circuitait la garde. Nouveau scénario : pointe
+  illisible sur ]0,50 ; 0,70 s[, talon lisible levé au bord du trou puis au sol sur
+  [0,55 ; 0,65 s]. Vérifié en mémoire à 120 et 240 i/s : la garde est appelée (et renvoie
+  `False`) ; si on la force à `True`, les deux fragments fusionnent et A3 échoue.
