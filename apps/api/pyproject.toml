@@ -12,6 +12,11 @@ dependencies = [
 [project.scripts]
 hammer = "hammer.__main__:main"
 
+[project.optional-dependencies]
+plots = [
+    "matplotlib>=3.11",
+]
+
 [dependency-groups]
 dev = [
     "mypy",

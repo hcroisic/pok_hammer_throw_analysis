@@ -202,7 +202,7 @@ v(t) = \left\lVert \frac{d\,\mathbf{P}_m}{dt}(t) \right\rVert \quad [\mathrm{m/s
 - La dérivée vient du filtre de Savitzky-Golay (étape 5). C'est une vitesse relative au bassin : elle mesure la rotation des bras autour du corps.
 - Synthèse : maximum de chaque tour, qui doit croître d'un tour à l'autre.
 - Le chiffre préféré de l'entraîneuse est la vitesse de la boule en fin de tour ; elle part à 27–28 m/s chez les finalistes mondiaux ([Brian Mac](https://brianmac.co.uk/hammer/index.htm)). La suivre demande l'option C3, l'estimer l'option C2.
-- Ordre de grandeur attendu pour les mains : environ 9 m/s avec les hypothèses de la simulation.
+- Ordre de grandeur **mesuré** (rejeu T07f/T07g, 2026-12-15, 3 vidéos, 240 et 120 i/s) : maximum par tour de **5,2 à 7,3 m/s** (2 vidéos : Hindelang n'a pas de point bas, donc pas de valeur par tour) ; maximum ponctuel sur toute la vidéo de **6,2 à 8,2 m/s** à 240 i/s (8,6 m/s pour Hindelang décimé à 120 i/s), toujours sur des images vues par **un seul poignet** (biais possible jusqu'à + 17 %, H13). Les « environ 9 m/s » de la simulation initiale ne sont pas atteints ; aucune mesure ne donne 12 m/s. À revoir sur des lancers plus rapides (athlètes confirmés).
 - **Images exclues (décision T09, 2026-12-11)** : la vitesse n'est calculée que sur les images où aucun des deux poignets n'est interpolé (`interpolated[:, 15] | interpolated[:, 16]` faux). Les autres images de Pₘ sont mises à NaN avant le filtre de Savitzky-Golay, comme les trous de plus de 100 ms (R2, CA5) ; le taux d'images fiables qui en résulte décide de la mention « faible confiance » (R3). Exception provisoire quand un seul poignet est fiable : voir la puce « Un seul poignet visible » ci-dessous. Raison : sur un trou de 100 ms, un poignet interpolé s'écarte au plus de 6,6 cm de sa position (médiane), donc Pₘ d'environ 3,3 cm ; pour le poignet, 2 cm ne sont tenus que jusqu'à ~ 30 ms, pour Pₘ jusqu'à ~ 60 ms. Le plafond de 2 cm porte ici sur le poignet (choix le plus strict).
 - **Conséquence pour CA4** : CA4 demande que les 6 images interpolées du poignet soient « hachurées sur la courbe ». Avec cette règle, les courbes de vitesse et de rayon sont **interrompues** sur ces images (comme en CA5) ; seule une courbe de position du poignet pourrait les montrer hachurées. CA4 est à réécrire avant la recette (tâche 14) : voir T07f.
 - **Un seul poignet visible (décision provisoire T07f, 2026-12-15, en attente de l'entraîneuse).** Pₘ n'est jamais reconstruit depuis un seul poignet (3 à 11 cm d'erreur mesurés en T09, jamais sous 2 cm). Quand un seul poignet est fiable, la vitesse est celle **de ce poignet**, calculée sur ses propres segments, signalée (`wrist_source`) et comptée non fiable pour R3. Écart au plus ω·d/2 (1,3 à 1,8 m/s à 2,5 tr/s), sans doute bien moins si le segment entre les poignets est tangentiel (hypothèse H13, à mesurer). Si l'entraîneuse préfère « pas de vitesse », ces images passent à NaN.
@@ -293,6 +293,13 @@ Réponse de `GET /analyses/{id}`, avec des valeurs d'exemple :
   "error": null
 }
 ```
+
+**Précisions du Jalon 1 (T07g, 2026-12-15)**, reprises par `hammer analyze` dans `summary.json` :
+
+- `handsSpeedMaxMs` vaut des **m/s** malgré son nom (à renommer `handsSpeedMaxMps` au sprint 2, avec le front) ; `rightFootLeadMs` en ms, `radiusLossMaxCm` en cm ; une valeur non mesurable vaut `null`, jamais 0.
+- `quality` porte sur les **images des tours fermés** (du 1er point bas d'ouverture au dernier de clôture ; toute la vidéo s'il n'y en a aucun) : `reliableRatio` = part des images où la vitesse vient des **deux poignets non interpolés** ; `interpolatedRatio` = part des images où au moins un point utile (épaules, poignets, jambes, pieds) est interpolé ; `longestGapMs` = plus longue suite d'images où un poignet manque ; `timingPrecisionMs` = 1 image (R9) ; `imprecise` = cadence < 120 i/s (R9).
+- **R3 composite** : un tour est « faible confiance » dès qu'une de ses métriques l'est (durée, appui, Δ, vitesse, rayon) ou que son pied levé contredit la latéralité (H1, T07h) ; `lowConfidenceReasons` dit lesquelles. La confiance globale est `low` si un tour l'est, s'il n'y a aucun tour, ou en cas d'inversion gauche/droite globale. Sur les vidéos du sprint 1, tout est `low` à cause de la vitesse et du rayon (`speed`, `radius`), faute d'images où les deux poignets sont fiables (`reliableRatio` 0,11 à 0,22, H13) : à revoir avec l'entraîneuse (question 8).
+- `series.json` : `interpolated` est un masque **par courbe** (`handsSpeed` : poignets ; `radius` : poignets et épaules ; `rightFootHeight` : talons et pointes), R1.
 
 Les types TypeScript du front (`Analysis`, `Kpis`, `Series`) se déduisent de ce JSON, comme `BoardData` au sprint 1 du cours Web.
 
@@ -396,14 +403,15 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 | # | Bloc | Tâche | Estimé (h) | Réel (h) | Statut |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Sprint 0 — Démarrage | Dépôt, squelettes API et front, Docker Compose, `AGENTS.md` | 0,5 |  | Fait |
-| 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 |  | À faire |
+| 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 | à compléter | Fait : 2 lancers à Luminy le 7 déc., 240 i/s, **dans l'axe, caméra au ras du sol** (et non de côté) ; plus Hindelang (240 i/s, en ligne) |
 | 3 | Sprint 0 — Démarrage | Spike MediaPipe : part d'images visibles à travers le filet, pieds compris, temps de traitement, inversions ; go/no-go | 1 |  | Fait : go conditionnel (poignets sous le seuil de 70 % : au tournage, au moins un poignet visible sur ≥ 80 % des images à ± 0,1 s des points bas ; filet et niveau de caméra à vérifier aussi) |
 | 4 | Sprint 1 — Pipeline | Pose 3D et détection des occlusions (M2) | 2 |  | Fait |
 | 5 | Sprint 1 — Pipeline | Correction des inversions gauche/droite (S1) | 1 |  | Fait pour les échanges brutaux ; miroir face/dos reporté à la tâche 7 (rôle des pieds) |
 | 6 | Sprint 1 — Pipeline | Interpolation par spline et marquage (M3) | 1 |  | Fait |
-| 7 | Sprint 1 — Pipeline | Poses et levers du pied droit, points bas, métriques par tour (M4) | 2,5 |  | À faire |
-| 8 | Sprint 1 — Pipeline | Repérage manuel des appuis sur une vidéo, image par image | 0,5 |  | À faire |
-| 9 | Sprint 1 — Pipeline | Validation : masquage artificiel, écart au repérage manuel, seuils finaux | 1 |  | À faire |
+| 7 | Sprint 1 — Pipeline | Poses et levers du pied droit, points bas, métriques par tour (M4) | 2,5 | à compléter | Fait (T07a à T07h, Jalon 1 `hammer analyze`) ; en attente de l'entraîneuse : levers (+3 à +9 images, H7), sens de rotation (H2), H1, H11, H12, H14 |
+| 8 | Sprint 1 — Pipeline | Repérage manuel des appuis sur une vidéo, image par image | 0,5 | à compléter | Fait (T08 : Hindelang, 2 passages ; puis validation et reference-01 en T09) |
+| 9 | Sprint 1 — Pipeline | Validation : masquage artificiel, écart au repérage manuel, seuils finaux | 1 | à compléter | Fait (T09, décisions du 2026-12-11 : seuils gelés, interpolation option (c)) ; levers non tenus (H7) |
+| 9b | Sprint 1 — Hors estimation | T05b (inversions à 120 i/s), T06b, T07d (décision unique de tour, 4 relectures), T07e (R8 et R3 sur les appuis), T07f (vitesse et rayon), T07g (`hammer analyze`), T07h (ancrage H1) | 0 | à compléter | Fait ; c'est le dépassement du sprint 1 |
 | 10 | Sprint 2 — Application | API, tâche de fond, SQLite, cadence de capture, codes d'erreur (M1) | 2,5 |  | À faire |
 | 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 |  | À faire |
 | 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 |  | À faire |
@@ -413,6 +421,8 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 | 16 | Clôture | Rétrospective et README | 0,5 |  | À faire |
 
 Total : 2,5 h de démarrage, 8 h de pipeline, 7,5 h d'application et 2 h de clôture, soit 20 h.
+
+**Point au 2026-12-15 (fin du sprint 1)** : le Jalon 1 est atteint (`uv run python -m hammer analyze lancer.mp4 --capture-fps 240` écrit `summary.json`, `series.json`, `landmarks.json` et `curves.png` dans `data/<id>/`). La colonne « Réel (h) » est **à compléter par l'étudiant** (les dates de commit ne donnent pas les heures). Le pipeline a largement dépassé ses 8 h : la ligne 9b regroupe les tickets nés des relectures et de la validation (T05b, T06b, T07d à T07h), non estimés. **Coupes proposées au sprint 2**, dans l'ordre prévu par le tableau des risques : S3 (suppression d'une analyse, tâche 13) d'abord, puis S2 (vidéo avec squelette, tâche 12) si le retard dépasse 2 h ; le MVP garde M1 (API) et M5 (tableau par tour et courbes). La validation (tâches 8 et 9) est faite et n'est pas coupée. Les réponses de l'entraîneuse (questions 1 à 11 du registre, priorité H1, H12, H14, H11) peuvent encore changer le découpage en tours, sans changer l'architecture.
 
 - **Jalon 1, fin du sprint 1** : `python -m hammer analyze lancer.mp4` produit la synthèse en JSON et les courbes. Le parcours Do-IT prévoit 3 ou 4 jalons par temps pour présenter ses POK à la promotion ([syllabus](https://syllabus.centrale-med.fr/plugins/odf-web/odf/_content/course-parcours-do-it-developpement-et-organisation-en-it-2-fr-fr-fr/Parcours%20DO-IT%20_%20D%C3%A9veloppement%20et%20Organisation%20en%20IT.pdf)).
 - **Jalon 2, fin du sprint 2** : démo de bout en bout dans le navigateur.

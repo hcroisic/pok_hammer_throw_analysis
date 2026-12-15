@@ -17,6 +17,7 @@ from hammer.pipeline.events import (
     detect_hand_low_points,
     detect_single_support_phases,
     detect_turns,
+    right_foot_height_tibia,
 )
 
 # Indices MediaPipe Pose utilisés par T07a
@@ -3466,6 +3467,7 @@ def test_t07e_a3_touchdown_inside_unreadable_gap_does_not_fuse_phases(fps: float
     assert abs(timestamps[first.liftoff_frame] - lift_s) <= 1.0 / 120.0 + 1e-9
     assert abs(timestamps[second.touchdown_frame] - down_s) <= 1.0 / 120.0 + 1e-9
 
+
 # --- T07h : ancrage absolu H1 (pied levé contre latéralité déclarée) ------------------------
 
 
@@ -3577,3 +3579,30 @@ def test_t07h_check_does_not_modify_turns() -> None:
 
     assert turns == before
 
+
+# --- T07g : hauteur du pied droit exposée pour series.json ------------------------------------
+
+
+def test_right_foot_height_is_zero_standing_and_positive_when_right_foot_lifted() -> None:
+    """`right_foot_height_tibia` = signal d'appui de T07a : 0 debout, > 0 pied droit levé
+    (en longueurs de tibia), NaN là où un point du pied manque."""
+    image_size = (432, 320)
+    positions, _, _ = _make_standing_sequence(400, fps=240.0, image_size=image_size, tibia_px=50.0)
+    _add_lift_bump(positions, 160, 240, height_px=25.0, image_height=image_size[1])
+    positions[300, 30] = np.nan  # talon droit manquant
+
+    height = right_foot_height_tibia(positions, image_size)
+
+    assert height.shape == (400,)
+    assert height[50] == pytest.approx(0.0, abs=1e-9)
+    assert height[200] == pytest.approx(0.5, abs=0.05)
+    assert np.isnan(height[300])
+
+
+@pytest.mark.parametrize("image_size", [(0, 320), (432, 0), (432, -320)])
+def test_right_foot_height_rejects_invalid_image_size(image_size: tuple[int, int]) -> None:
+    """Relecture T07g (L-3) : fonction publique, mêmes validations que T07a sur `image_size`."""
+    positions, _, _ = _make_standing_sequence(10)
+
+    with pytest.raises(ValueError, match="image_size"):
+        right_foot_height_tibia(positions, image_size)

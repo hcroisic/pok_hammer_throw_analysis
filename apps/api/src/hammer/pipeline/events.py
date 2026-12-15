@@ -567,6 +567,30 @@ def _descend_flank(
     return None, False
 
 
+def right_foot_height_tibia(
+    image_positions: NDArray[np.float64], image_size: tuple[int, int]
+) -> NDArray[np.float64]:
+    """Hauteur du pied droit au-dessus du pied gauche, en longueurs de tibia (sans unité).
+
+    C'est le signal d'appui de T07a : point le plus bas de chaque pied en image (talon ou
+    pointe ; `y` croît vers le bas), différence gauche − droite divisée par le tibia médian de
+    la vidéo. 0 pieds au sol, > 0 pied droit levé. NaN si un talon ou une pointe manque, ou si
+    aucun tibia n'est mesurable. Exposée pour la série `rightFootHeight` (T07g).
+    """
+    width, height = image_size
+    if width <= 0 or height <= 0:
+        raise ValueError(f"image_size doit être strictement positif, reçu {image_size}.")
+    x_px = image_positions[:, :, 0] * float(width)
+    y_px = image_positions[:, :, 1] * float(height)
+    tibia_px = _compute_median_tibia_px(x_px, y_px)
+    if tibia_px is None:
+        return np.full(image_positions.shape[0], np.nan)
+    # np.maximum propage NaN si le talon ou la pointe est manquant.
+    y_left = np.maximum(y_px[:, _LEFT_HEEL], y_px[:, _LEFT_FOOT_INDEX])
+    y_right = np.maximum(y_px[:, _RIGHT_HEEL], y_px[:, _RIGHT_FOOT_INDEX])
+    return np.asarray((y_left - y_right) / tibia_px, dtype=np.float64)
+
+
 def detect_single_support_phases(
     image_positions: NDArray[np.float64],
     timestamps: NDArray[np.float64],
@@ -653,11 +677,9 @@ def detect_single_support_phases(
             ],
         )
 
-    # Point le plus bas de chaque pied en image (y croît vers le bas)
-    # np.maximum propage NaN si le talon ou la pointe est manquant.
-    y_left = np.maximum(y_px[:, _LEFT_HEEL], y_px[:, _LEFT_FOOT_INDEX])
-    y_right = np.maximum(y_px[:, _RIGHT_HEEL], y_px[:, _RIGHT_FOOT_INDEX])
-    signed_h = (y_left - y_right) / tibia_px
+    # Point le plus bas de chaque pied en image (y croît vers le bas), normalisé par le tibia :
+    # même calcul que la série publique `rightFootHeight` (T07g).
+    signed_h = right_foot_height_tibia(image_positions, image_size)
     signed_h_heel = (y_px[:, _LEFT_HEEL] - y_px[:, _RIGHT_HEEL]) / tibia_px
     h = np.abs(signed_h)
     smoothed_signed_h, signed_slope = _compute_smoothed_signal_and_slope(

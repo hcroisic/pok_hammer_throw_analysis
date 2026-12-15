@@ -97,3 +97,94 @@
   tâche. Les dates des commits donnent les jours de travail, pas les heures.
 - **Dépassement** : T07d, T07e, T07f et T07g ne sont pas dans les 8 h prévues pour le pipeline.
   À chiffrer, puis dire ce qui est coupé au sprint 2 (le cadrage prévoit S3, puis S2).
+
+## Décisions et réalisation (2026-12-15, mode PRODUIRE)
+
+Les 5 recommandations sont validées par l'étudiant :
+- **Q1** : `hammer/analysis.py`, hors pipeline (assemblage seulement). Seul ajout au pipeline :
+  `right_foot_height_tibia` (`events.py`), extraite de `detect_single_support_phases` qui
+  l'appelle désormais (rejeu identique 6 sur 6) ; elle alimente `rightFootHeight`.
+- **Q2** : unités du contrat §7.2 dans `summary.json` (s, ms pour Δ, m/s, m, cm pour la perte) ;
+  SI dans `series.json`, avec un champ `units`. `handsSpeedMaxMs` garde le nom du contrat mais
+  vaut des **m/s** (à renommer `handsSpeedMaxMps` au sprint 2, front et contrat ensemble).
+- **Q3** : `curves.png` (matplotlib, import paresseux, backend Agg). Extra optionnel
+  `plots = ["matplotlib>=3.11"]` ajouté selon la skill `add-dependency` (PyPI : organisation
+  Matplotlib, 3.11.2 du 11 sept. 2026, licence PSF, ~210 M de téléchargements par mois ; déjà
+  installé par mediapipe). Sans l'extra : JSON écrits, message `uv sync --extra plots`.
+- **Q4** : UUID v7 écrit à la main (`uuid7`, RFC 9562 ; la bibliothèque standard ne l'a qu'en
+  Python 3.14). Pas d'index local des analyses de la CLI (l'API aura SQLite).
+- **Q5** : cache `data/t09/<stem>_pose.npz` relu s'il a la même `capture_fps` (sinon MediaPipe) ;
+  `--no-cache` pour forcer. Aucun cache n'est écrit (rien hors de `data/<id>/`).
+
+Commande : `cd apps/api && uv run python -m hammer analyze VIDEO --capture-fps N
+[--handedness right] [--data-dir DIR] [--no-cache] [--no-plots]`. Gaucher refusé (hors
+périmètre).
+
+**Sorties** (`data/<id>/`) : `summary.json` (forme `GET /analyses/{id}` + `turns[]` détaillé avec
+drapeaux R1, R3 et T07h ; `quality.imprecise` pour R9 ; `quality.anchoring`), `series.json`,
+`landmarks.json` (points image `[x, y]` ou `null`, masque `interpolated`), `curves.png`.
+
+**Rejeu réel** (à partir du cache, 240 i/s) :
+
+| Vidéo | Tours | T_k (s) | Δ_k (ms) | v_max (m/s) | perte R (cm) | Temps |
+|---|---|---|---|---|---|---|
+| reference-01 | 3 | 0,971 / 0,825 / 0,746 | 220,8 / 233,3 / 187,5 | 6,21 / 5,25 / 6,08 | 0,6 / 5,8 / 2,5 | 0,6 s |
+| validation (Luminy) | 3 | 0,987 / 0,817 / 0,721 | 183,3 / 183,3 / 166,7 | 5,95 / 7,28 / 6,82 | 5,1 / 2,8 / 3,7 | 0,6 s |
+| Hindelang | 3 | — | — | — | — | 0,7 s |
+
+Tours, T_k et v_max identiques au rejeu T09 / T07f. Tous les tours sont « faible confiance » (R3 :
+moins de 80 % d'images avec les deux poignets, déjà constaté en T07f). Fichiers : ~1,4 Mo
+(`landmarks.json`), ~90 ko (`series.json`), ~130 ko (`curves.png`), 4 ko (`summary.json`).
+**Temps avec MediaPipe** (sans cache) : non mesuré ici (cible du KPI §9 : moins de 2 min pour
+8 s à 240 i/s) ; à relever au premier `analyze --no-cache`.
+
+**Suites ouvertes, documentées sans bloquer** :
+- **Hindelang** : T07b ne détecte aucun point bas → les 3 tours n'ont ni bornes ni T_k, Δ_k,
+  v_max, rayon : `null` assumés dans `summary.json` (jamais 0) ; seules les durées d'appui
+  restent. Correctif éventuel à ouvrir sur T07b (points bas des mains sur cette vidéo).
+- **Vitesse des mains** : cadrage §6.3 aligné sur les mesures (5,2–7,3 m/s par tour, pics
+  ponctuels 6,2–8,6 m/s). La fourchette « 8–12,4 m/s » évoquée par l'étudiant ne figure dans
+  aucune mesure ni fiche : non reprise.
+- **Levers** (+3 à +9 images, T09/H7) et **questions 1 à 11** de l'entraîneuse (priorité H1,
+  H12, H14, H11) : en attente de son retour, sans changement de code.
+
+**Tests** (`tests/test_analyze.py`, 23 cas, sans vraie vidéo) : uuid7 (version, variante, tri),
+3 tours connus à 240 et 120 i/s (T, Δ, v, rayon), unités du contrat, R9, R3 (CA5) et agrégation
+de chaque drapeau, R1 (CA4), tour ouvert → `null`, écriture sous `data/<id>/` seulement avec un
+nom piégé, matplotlib absent, cache à la bonne et à la mauvaise cadence, CLI (`--capture-fps`
+absent ou ≤ 0, gaucher refusé). Vérifiés par mutation (Δ en s au lieu de ms, seuil R9, drapeau
+du rayon).
+
+**Planning** : `docs/cadrage.md` §10 mis à jour (tâches 2, 7, 8, 9, ligne 9b hors estimation,
+point de fin de sprint et coupes S3 puis S2) ; colonne « Réel (h) » **à compléter par
+l'étudiant**.
+
+## Révision après relecture (2026-12-15)
+
+Chaque correctif est précédé d'un test rouge (`tests/test_analyze.py`, 32 cas).
+
+- **Cache relu pour une autre vidéo de même nom (H-1)** : le cache n'est relu que si la cadence,
+  le nombre d'images et la taille d'image correspondent à la vidéo (vérifié : identiques sur les
+  3 vidéos réelles). `run_analysis` n'a **plus de cache par défaut** : seule la CLI le demande.
+  L'API (tâche 10), dont toutes les vidéos s'appelleront `video.mp4`, ne relira donc jamais
+  `data/t09/`. Le contrôle reste léger : pas d'empreinte du fichier.
+- **Dossier partiel (M-1)** : écriture dans `data/.<id>.partial/` puis renommage en
+  `data/<id>/` ; tout est supprimé en cas d'erreur. Un cache illisible et une `ValueError` du
+  pipeline deviennent des `AnalysisError` ; la CLI rattrape aussi `OSError`.
+- **R1 par courbe (M-2)** : `series.json.interpolated` est un dictionnaire de masques
+  (`handsSpeed`, `radius`, `rightFootHeight`).
+- **`quality` (M-3)** : `longestGapMs` est mesuré sur le même support que les ratios (tours
+  fermés). Les définitions sont écrites dans le cadrage §7.2.
+- **R3 composite (M-4)** : la règle reste dans `analysis.py` (simple OU des drapeaux calculés
+  par le pipeline), mais elle est écrite comme règle dans le cadrage §7.2. À déplacer dans le
+  pipeline si l'étudiant le souhaite.
+- **Confiance toujours `low` (M-5)** : `turns[].lowConfidenceReasons` liste les métriques en
+  cause (sur les vraies vidéos : `speed` et `radius` sur chaque tour, faute d'images
+  où les deux poignets sont fiables ; `reliableRatio` 0,11 à 0,22, H13).
+- **Gaucher (L-2)** : refusé dans `run_analysis` (`AnalysisError`), pas seulement dans la CLI.
+- **`uuid7` (L-1)** : sans compteur monotone dans une même milliseconde (facultatif, RFC 9562),
+  c'est écrit dans la docstring.
+- **`right_foot_height_tibia` (L-3)** : valide `image_size`.
+- **Tests (L-4)** : CA4 avec exactement 6 images, `AnalysisError` au lieu d'`Exception`, tests
+  du cache d'une autre vidéo et de l'absence de dossier partiel.
+- **Docs (L-6)** : le maximum par tour est mesuré sur 2 vidéos (Hindelang sans point bas).
