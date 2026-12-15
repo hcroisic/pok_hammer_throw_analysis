@@ -1,8 +1,8 @@
 """Tests de spécification de T07f : vitesse des mains (§6.3) et rayon des bras (§6.4).
 
 Trajectoires synthétiques construites en secondes, à réponse connue (fiche
-`.scratch/T07f-vitesse-mains-rayon.md`). Ces tests ne dépendent pas de Q1 (un seul poignet
-visible) : les deux poignets y sont toujours vus ensemble, ou exclus ensemble.
+`.scratch/T07f-vitesse-mains-rayon.md`). Les tests `test_q1_*` couvrent le repli sur un seul
+poignet (décision provisoire Q1) ; les autres voient les deux poignets ensemble, ou aucun.
 """
 
 from collections.abc import Callable
@@ -11,20 +11,14 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-try:
-    from hammer.pipeline.metrics import arm_radius, hand_speed, turn_speed_summary
-except ModuleNotFoundError as exc:
-    # T07f : `metrics.py` reste à écrire par l'étudiant (mode APPRENDRE). Tant que le module
-    # n'existe pas, chaque test est attendu rouge (NameError) sans casser `make check`. Dès qu'il
-    # existe, la marque disparaît ; s'il est incomplet ou ne se charge pas, la collecte échoue
-    # franchement (l'erreur n'est pas avalée).
-    if exc.name != "hammer.pipeline.metrics":
-        raise
-    pytestmark = pytest.mark.xfail(
-        reason="T07f : hammer.pipeline.metrics pas encore écrit", raises=NameError, strict=True
-    )
-
-from hammer.pipeline.config import HAND_SPEED_WINDOW_S
+from hammer.pipeline.config import HAND_SPEED_MIN_BOTH_RATIO, HAND_SPEED_WINDOW_S
+from hammer.pipeline.metrics import (
+    HandSpeed,
+    arm_radius,
+    hand_speed,
+    turn_radius_summary,
+    turn_speed_summary,
+)
 
 N_LANDMARKS = 33
 LEFT_SHOULDER, RIGHT_SHOULDER = 11, 12
@@ -341,42 +335,299 @@ def test_turn_speed_low_confidence_follows_reliable_ratio(
 
 
 def test_q1_single_wrist_speed_uses_own_segments_and_marks_unreliable() -> None:
-    """Q1 : quand un seul poignet est fiable, `hand_speed` calcule sa vitesse sur ses
-    propres segments, signale `wrist_source` image par image, et marque `reliable=False`."""
+    """Q1 : quand un seul poignet est fiable, `hand_speed` calcule la vitesse **de ce poignet**
+    (pas d'un Pₘ reconstruit), signale `wrist_source` et marque `reliable=False`. Poignets
+    écartés de 0,20 m selon le rayon : le droit tourne à 0,50 m, Pₘ à 0,60 m."""
     fps = 240.0
-    radius_m = 0.60
-    turns_per_s = 2.5
     positions, t, interpolated = _circle_sequence(
-        fps=fps, duration_s=1.0, radius_m=radius_m, turns_per_s=turns_per_s, wrist_spacing_m=0.0
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.5
     )
-    # Sur [0,25 ; 0,75 s], seul le poignet droit reste valide (le gauche est manquant).
     only_right = (t >= 0.25) & (t < 0.75)
     positions[only_right, LEFT_WRIST] = np.nan
 
     speed = hand_speed(positions, t, interpolated)
 
-    assert hasattr(speed, "wrist_source")
     assert list(np.unique(speed.wrist_source[only_right])) == ["right"]
     assert not np.any(speed.reliable[only_right])
     inner_right = (t >= 0.35) & (t < 0.65)
-    expected = 2.0 * np.pi * radius_m * turns_per_s
-    np.testing.assert_allclose(speed.speed_mps[inner_right], expected, rtol=0.02)
+    np.testing.assert_allclose(
+        speed.speed_mps[inner_right], 2.0 * np.pi * 0.50 * 2.5, rtol=0.01
+    )
 
 
-def test_q1_wrist_source_transitions_have_no_jump_on_same_circle() -> None:
-    """Q1 : sur un cercle de rayon 0,60 m et poignets écartés de 0,20 m, passer de 'both'
-    à un poignet seul ne crée pas de pic/saut parasite hors des bords de fenêtre."""
+def test_q1_wrist_source_transitions_have_no_jump_and_keep_coverage() -> None:
+    """Q1 : 'both' → droit seul (100..159) → gauche seul (160..219) → 'both'. Chaque poignet est
+    filtré sur **sa propre validité** (le droit est valide de 0 à 159 sans interruption) : pas
+    de saut Pₘ ↔ poignet dans une fenêtre, et pas de trou d'une demi-fenêtre à chaque
+    transition. Le droit tourne à 0,50 m, le gauche à 0,70 m."""
     fps = 240.0
     positions, t, interpolated = _circle_sequence(
-        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.0, wrist_spacing_m=0.20
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.0
     )
     positions[100:160, LEFT_WRIST] = np.nan
     positions[160:220, RIGHT_WRIST] = np.nan
+    omega = 2.0 * np.pi * 2.0
 
     speed = hand_speed(positions, t, interpolated)
 
-    assert speed.wrist_source[50] == "both"
-    assert speed.wrist_source[130] == "right"
-    assert speed.wrist_source[190] == "left"
-    assert not speed.reliable[130]
-    assert not speed.reliable[190]
+    assert speed.wrist_source[50] == "both" and speed.reliable[50]
+    assert speed.wrist_source[130] == "right" and not speed.reliable[130]
+    assert speed.wrist_source[190] == "left" and not speed.reliable[190]
+    assert speed.speed_mps[50] == pytest.approx(omega * 0.60, rel=0.01)
+    assert speed.speed_mps[130] == pytest.approx(omega * 0.50, rel=0.01)
+    assert speed.speed_mps[190] == pytest.approx(omega * 0.70, rel=0.01)
+    # Pas de trou d'une demi-fenêtre au passage 'both' → droit seul : le droit est valide en
+    # continu de 0 à 159, sa vitesse couvre 88..147 (seule sa vraie fin, 148..159, manque).
+    assert np.all(np.isfinite(speed.speed_mps[88:148]))
+    # Pas de pic parasite : rien au-dessus du poignet extérieur
+    assert float(np.nanmax(speed.speed_mps)) <= omega * 0.70 * 1.01
+    # Seules les images 'both' peuvent être fiables
+    assert not np.any(speed.reliable[speed.wrist_source != "both"])
+
+
+def test_q1_alternating_sources_still_give_speed() -> None:
+    """Q1 (cas réel : 24 à 42 % d'images 'both') : le poignet gauche est vu en continu, le droit
+    une plage de 15 images sur deux. Les plages 'both' sont trop courtes pour Pₘ, mais la
+    vitesse du gauche reste donnée sur presque tout l'intérieur, signalée 'left'."""
+    fps = 240.0
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.0
+    )
+    for k in range(0, t.size, 30):
+        positions[k : k + 15, RIGHT_WRIST] = np.nan
+
+    speed = hand_speed(positions, t, interpolated)
+
+    inner = slice(15, t.size - 15)
+    assert float(np.mean(np.isfinite(speed.speed_mps[inner]))) > 0.95
+    finite = np.isfinite(speed.speed_mps)
+    assert set(np.unique(speed.wrist_source[finite])) == {"left"}
+    np.testing.assert_allclose(speed.speed_mps[finite], 2.0 * np.pi * 0.70 * 2.0, rtol=0.01)
+    assert not np.any(speed.reliable)
+
+
+def test_q1_single_wrist_marked_interpolated_is_excluded() -> None:
+    """Un poignet marqué `interpolated` (et non NaN) est exclu comme un poignet manquant."""
+    fps = 240.0
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.5
+    )
+    interpolated[60:180, LEFT_WRIST] = True
+
+    speed = hand_speed(positions, t, interpolated)
+
+    assert speed.wrist_source[120] == "right"
+    assert not speed.reliable[120]
+    assert speed.speed_mps[120] == pytest.approx(2.0 * np.pi * 0.50 * 2.5, rel=0.01)
+
+
+def test_q1_turn_v_max_prefers_both_wrists_and_reports_its_source() -> None:
+    """v_max (décision T07f) : pris sur les images 'both' s'il y en a, sinon sur un poignet
+    seul ; sa source est exposée. Sans cette règle, le poignet extérieur (0,70 m) gonflerait
+    v_max de 17 % sur un tour pourtant majoritairement 'both'."""
+    fps = 240.0
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.5, radius_m=0.60, turns_per_s=2.0
+    )
+    positions[150:190, RIGHT_WRIST] = np.nan  # gauche seul (extérieur) sur 40 images
+    start, end = 30, 330
+
+    speed = hand_speed(positions, t, interpolated)
+    summary = turn_speed_summary(speed, t, start_frame=start, end_frame=end)
+
+    assert summary.v_max_mps == pytest.approx(2.0 * np.pi * 0.60 * 2.0, rel=0.01)
+    assert summary.v_max_source == "both"
+
+    positions[:, RIGHT_WRIST] = np.nan  # plus aucune image 'both'
+    speed = hand_speed(positions, t, interpolated)
+    summary = turn_speed_summary(speed, t, start_frame=start, end_frame=end)
+    assert summary.v_max_mps == pytest.approx(2.0 * np.pi * 0.70 * 2.0, rel=0.01)
+    assert summary.v_max_source == "left"
+    assert summary.low_confidence is True
+
+
+def test_integer_interpolated_mask_is_honoured() -> None:
+    """Un masque `interpolated` en entiers 0/1 (relu depuis JSON ou npz) n'est jamais ignoré."""
+    fps = 240.0
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.5
+    )
+    mask = interpolated.astype(np.uint8)
+    mask[:, LEFT_WRIST] = 1
+
+    speed = hand_speed(positions, t, mask)  # type: ignore[arg-type]
+    radius = arm_radius(positions, t, mask)  # type: ignore[arg-type]
+
+    assert "both" not in set(np.unique(speed.wrist_source))
+    assert np.all(np.isnan(radius))
+
+
+def test_float_interpolated_mask_is_rejected() -> None:
+    """Un masque d'un type inattendu (flottants) lève une erreur plutôt que valoir « rien »."""
+    fps = 240.0
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.5
+    )
+    with pytest.raises(TypeError):
+        hand_speed(positions, t, interpolated.astype(np.float64))
+
+
+def test_single_frame_gives_nan_speed_without_error() -> None:
+    """Une seule image : vitesse NaN, non fiable, sans exception."""
+    positions, t, interpolated = _circle_sequence(
+        fps=240.0, duration_s=1.0, radius_m=0.60, turns_per_s=2.5
+    )
+    speed = hand_speed(positions[:1], t[:1], interpolated[:1])
+
+    assert speed.speed_mps.shape == (1,)
+    assert np.isnan(speed.speed_mps[0])
+    assert not speed.reliable[0]
+
+
+# --- Bruit (§5 : 0,17 m/s simulé) -----------------------------------------------------------
+
+
+def test_hand_speed_rms_error_with_1cm_gaussian_noise_at_240fps() -> None:
+    """Bruit : cercle de 0,60 m à 2,5 tr/s, bruit gaussien de 1 cm par axe sur Pₘ (le même sur
+    les deux poignets), 240 i/s, graine fixée → erreur RMS de vitesse ≤ 0,2 m/s hors bords.
+    Mesuré sur 50 graines : médiane 0,16 m/s (0,13 à 0,21) ; graine 0 retenue."""
+    fps = 240.0
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.5
+    )
+    noise = np.random.default_rng(0).normal(0.0, 0.01, size=(t.size, 3))
+    positions[:, LEFT_WRIST] += noise
+    positions[:, RIGHT_WRIST] += noise
+    expected = 2.0 * np.pi * 0.60 * 2.5
+
+    speed = hand_speed(positions, t, interpolated)
+
+    finite = np.isfinite(speed.speed_mps)
+    assert finite.sum() > 0.8 * t.size
+    rms = float(np.sqrt(np.mean((speed.speed_mps[finite] - expected) ** 2)))
+    assert rms <= 0.2
+
+
+# --- Rayon : synthèse par tour et perte de rayon (Q3) ---------------------------------------
+
+
+def _radial_dip(
+    positions: NDArray[np.float64],
+    t: NDArray[np.float64],
+    depth_m: float,
+    center_s: float,
+    width_s: float,
+) -> None:
+    """Rapproche Pₘ du milieu des épaules d'un creux en cosinus (profondeur `depth_m`, durée
+    totale `width_s` : descente puis remontée en `width_s / 2` chacune), selon le rayon."""
+    shoulder_mid = 0.5 * (positions[:, LEFT_SHOULDER] + positions[:, RIGHT_SHOULDER])
+    p_m = 0.5 * (positions[:, LEFT_WRIST] + positions[:, RIGHT_WRIST])
+    radial = (p_m - shoulder_mid) / np.linalg.norm(p_m - shoulder_mid, axis=1)[:, None]
+    inside = np.abs(t - center_s) < width_s / 2.0
+    dip = np.where(
+        inside, depth_m * 0.5 * (1.0 + np.cos(2.0 * np.pi * (t - center_s) / width_s)), 0.0
+    )
+    positions[:, LEFT_WRIST] -= dip[:, None] * radial
+    positions[:, RIGHT_WRIST] -= dip[:, None] * radial
+
+
+@pytest.mark.parametrize("fps", [120.0, 240.0])
+def test_radius_loss_of_5cm_found_with_its_instant(fps: float) -> None:
+    """Perte de rayon (Q3) : R_bras descend de 5 cm en 0,1 s puis remonte (creux centré à
+    0,50 s) → plus forte perte = 5 cm à ± 1 cm, instant à ± 1 image ; moyenne du tour cohérente."""
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.5
+    )
+    _radial_dip(positions, t, depth_m=0.05, center_s=0.50, width_s=0.20)
+    start, end = int(round(0.2 * fps)), int(round(0.8 * fps))
+
+    radius = arm_radius(positions, t, interpolated)
+    summary = turn_radius_summary(radius, t, start_frame=start, end_frame=end)
+
+    assert summary.max_loss_m == pytest.approx(0.05, abs=0.01)
+    assert summary.t_max_loss_s == pytest.approx(0.50, abs=1.0 / fps + 1e-9)
+    # Moyenne exacte du creux sur le tour : 0,60 − 0,05 × 0,10 / 0,60
+    assert summary.mean_m == pytest.approx(0.60 - 0.05 * 0.10 / 0.60, abs=0.005)
+    assert summary.low_confidence is False
+
+
+def test_radius_loss_is_measured_from_running_maximum_not_turn_start() -> None:
+    """Q3 : la référence est le maximum courant du tour. Rayon qui monte de 0,55 à 0,65 m puis
+    redescend à 0,60 m : perte = 5 cm (0,65 → 0,60), pas 0 (le rayon reste au-dessus du début)."""
+    fps = 240.0
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.5
+    )
+    target = np.interp(t, [0.0, 0.2, 0.5, 0.7, 1.0], [0.55, 0.55, 0.65, 0.60, 0.60])
+    shoulder_mid = 0.5 * (positions[:, LEFT_SHOULDER] + positions[:, RIGHT_SHOULDER])
+    p_m = 0.5 * (positions[:, LEFT_WRIST] + positions[:, RIGHT_WRIST])
+    radial = (p_m - shoulder_mid) / 0.60
+    shift = (target - 0.60)[:, None] * radial
+    positions[:, LEFT_WRIST] += shift
+    positions[:, RIGHT_WRIST] += shift
+    start, end = int(round(0.1 * fps)), int(round(0.9 * fps))
+
+    radius = arm_radius(positions, t, interpolated)
+    summary = turn_radius_summary(radius, t, start_frame=start, end_frame=end)
+
+    assert summary.max_loss_m == pytest.approx(0.05, abs=0.01)
+    assert summary.t_max_loss_s is not None
+    assert summary.t_max_loss_s >= 0.65
+
+
+def test_radius_loss_noise_floor_with_1cm_noise() -> None:
+    """Plancher de bruit : rayon constant + bruit de 1 cm par axe sur Pₘ → perte « fantôme »
+    ≤ 3 cm (mesuré sur 50 graines à 240 i/s : 0,9 à 1,7 cm). Une perte sous ~ 2 cm n'est pas
+    distinguable du bruit de MediaPipe : le seuil d'alerte (entraîneuse) doit être au-dessus."""
+    fps = 240.0
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.5
+    )
+    noise = np.random.default_rng(0).normal(0.0, 0.01, size=(t.size, 3))
+    positions[:, LEFT_WRIST] += noise
+    positions[:, RIGHT_WRIST] += noise
+
+    radius = arm_radius(positions, t, interpolated)
+    summary = turn_radius_summary(radius, t, start_frame=24, end_frame=216)
+
+    assert summary.max_loss_m is not None
+    assert summary.max_loss_m <= 0.03
+
+
+def test_turn_radius_summary_without_reliable_image_gives_none() -> None:
+    """Tour sans aucun rayon fiable : moyenne, perte et instant à `None`, faible confiance."""
+    fps = 240.0
+    positions, t, interpolated = _circle_sequence(
+        fps=fps, duration_s=1.0, radius_m=0.60, turns_per_s=2.5
+    )
+    positions[40:200, [LEFT_WRIST, RIGHT_WRIST]] = np.nan
+
+    radius = arm_radius(positions, t, interpolated)
+    summary = turn_radius_summary(radius, t, start_frame=60, end_frame=180)
+
+    assert summary.mean_m is None
+    assert summary.max_loss_m is None
+    assert summary.t_max_loss_s is None
+    assert summary.low_confidence is True
+
+
+def test_v_max_ignores_a_handful_of_both_images_far_from_the_peak() -> None:
+    """Relecture T07f (M4) : 5 % d'images « both » en début de tour, pic sur un poignet seul.
+    Les images « both » ne sont privilégiées que si elles couvrent au moins
+    HAND_SPEED_MIN_BOTH_RATIO du tour ; sinon v_max est le pic, source « left »."""
+    n = 200
+    speed = np.full(n, 10.0)
+    speed[150] = 20.0
+    reliable = np.zeros(n, dtype=bool)
+    reliable[:10] = True
+    source = np.array(["left"] * n)
+    source[:10] = "both"
+    timestamps = np.arange(n) / 240.0
+
+    summary = turn_speed_summary(HandSpeed(speed, reliable, source), timestamps, 0, n - 1)
+
+    assert summary.v_max_mps == pytest.approx(20.0)
+    assert summary.t_v_max_s == pytest.approx(150 / 240.0)
+    assert summary.v_max_source == "left"
+    assert summary.low_confidence
+    assert HAND_SPEED_MIN_BOTH_RATIO == pytest.approx(0.5)

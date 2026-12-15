@@ -31,7 +31,9 @@ telles qu'elles ont été citées ; **lien exact à ajouter** pour celles qui n'
 
 | H12 | L'avance du pied droit Δ_k se mesure par rapport au point bas **qui clôt le tour** où le pied se pose (le point bas qui suit la pose), et non au point bas le plus proche ; le 1er tour s'ouvre au dernier point bas des mains avant le 1er lever du pied droit, les cycles précédents sans appui simple étant des moulinets | T07c (`detect_turns` : association pose → point bas, Δ_k et φ_k ; découpage moulinets / tours, piste de H6) | Supposé (choix de T07c, 2026-12-10, pour éviter un saut de ± T_k sur une pose tardive) ; cadrage 6.1 dit « le point bas le plus proche » | à valider + **critique** (KPI principal) | « Quand vous dites que le pied droit se pose avant le point bas, c'est toujours le point bas qui suit la pose dans le même tour ? Et le premier tour commence-t-il au point bas qui précède le premier décollement du pied droit ? » ; « Pendant les moulinets, l'athlète fait-il parfois un pas d'ajustement (pied qui décolle) avant le premier vrai tour ? » ; « Après le lâcher, y a-t-il presque toujours un pas de récupération du pied droit ? » |
 
-| H13 | Pendant les tours, le segment poignet gauche → poignet droit est surtout **tangentiel** à la trajectoire des mains (perpendiculaire au rayon épaules → Pₘ). Un seul poignet donne alors une vitesse proche de celle de Pₘ (écart ≪ ω·d/2) | T07f (Q1 : vitesse calculée sur un seul poignet quand l'autre manque) | Mesuré sur les 3 séquences T09 (`w`, 2026-12-15, angle φ 0°=radial / 90°=orthogonal) : médiane 71,0–73,6° (cos φ ≈ 0,30 → erreur vitesse ≈ 4–6 %) ; 10 % moins favorables 38,4–41,1° (cos φ ≈ 0,77 → erreur vitesse ≈ 11–15 %) pour d/2 = 8,5–11,5 cm et r ≈ 0,60 m | **partiellement confirmée** (3 séquences T09 ; jamais fiable au sens CA8 ±1 %) | Question d'affichage associée : point 8 ci-dessous |
+| H13 | Pendant les tours, le segment poignet gauche → poignet droit est surtout **tangentiel** à la trajectoire des mains (perpendiculaire au rayon épaules → Pₘ). Un seul poignet donne alors une vitesse proche de celle de Pₘ (écart ≪ ω·d/2) | T07f (Q1 : vitesse calculée sur un seul poignet quand l'autre manque) | Mesuré sur les 3 séquences T09 (`w`, 2026-12-15, angle φ 0°=radial / 90°=orthogonal) : médiane 71,0–73,6° (cos φ ≈ 0,30 → erreur vitesse ≈ 6–8 %) ; 10 % moins favorables 38,4–41,1° (cos φ ≈ 0,77 → erreur vitesse ≈ 15–21 %) pour d/2 = 8,5–11,5 cm et R_bras mesuré ≈ 0,43 m (rejeu T07f, 2026-12-15 ; avec r = 0,60 m on trouvait 4–6 % et 11–15 %) | **partiellement confirmée** (3 séquences T09 ; jamais fiable au sens CA8 ±1 %) | Question d'affichage associée : point 8 ci-dessous |
+
+| H14 | D'un tour à l'autre, l'écart entre deux levers du pied droit varie peu : entre 0,70 et 1,40 fois l'écart précédent (les tours raccourcissent ; le lever glisse selon la fin du double appui). Un écart de 1,8 à 2,3 fois signale un appui raté par la détection. Après le lâcher, le pas de récupération du pied droit est soit plus court qu'un appui de tour (< 0,8 × la médiane), soit sans point bas des mains pour clore un tour | T07d (`_build_support_chains` : bandes `TURN_CHAIN_RATIO_*` et `TURN_MISSED_RATIO_*` ; `_drop_short_trailing_step`, `_drop_unclosed_late_step` ; décisions du 2026-12-15 et 4 relectures) | Mesuré : Hindelang 0,77 (tours qui raccourcissent) ; scénario CA9 à 1,22 ; pas de récupération du constat 4 à 1,68 × la cadence ; pas courts de 40 à 60 images contre 80 pour un appui de tour (240 i/s). Bornes 0,70 / 1,40 / 1,80 / 2,30 : choisies (mode PRODUIRE), pas mesurées sur plusieurs athlètes | à valider + **critique** (nombre de tours, donc tous les KPI par tour) | « D'un tour à l'autre, un tour peut-il durer nettement plus longtemps que le précédent (plus de 1,4 fois), ou nettement moins (moins de 0,7 fois) ? » ; « Après le lâcher, combien de temps après la dernière pose vient le pas de récupération ? Peut-il venir aussi tard qu'un ou deux tours complets ? » |
 
 ## Questions en attente pour le prochain échange
 
@@ -49,6 +51,8 @@ Regroupées pour le tournage (tâche 2), avec les points ouverts de la section 1
    Pendant les moulinets, un pas d'ajustement (pied qui décolle) avant le 1er vrai tour est-il
    courant ? Après le lâcher, le pied droit fait-il presque toujours un pas de récupération ?
    (T07c : un tel pas ne doit ouvrir ni ajouter de tour)
+   T07d : ce pas d'ajustement peut-il venir 1 à 2,5 s avant le 1er vrai tour ? Un pas pendant les
+   moulinets, au même rythme que les tours, est-il possible ? (aujourd'hui il compte comme 1er tour)
 7. H4 : pendant l'appui simple, à quel moment du tour le pied droit passe-t-il le plus près du
    pied gauche ? (qualitatif ; T05b : c'est là qu'un faux échange gauche/droite est le plus facile)
    En appui simple, le pied droit passe-t-il au-dessus et derrière le pied gauche, ou rase-t-il
@@ -58,7 +62,13 @@ Regroupées pour le tournage (tâche 2), avec les points ouverts de la section 1
 8. T07f (Q1) : sur un tour où un seul poignet est visible sur une partie du tour, vaut-il mieux
    afficher une vitesse approximative, marquée comme telle, ou ne pas afficher de vitesse du tout
    sur ce tour ? (décision provisoire : vitesse approximative marquée ; « pas du tout » → `None`)
-9. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
+9. H14 (T07d, critique : nombre de tours) : d'un tour à l'autre, un tour peut-il durer plus de
+   1,4 fois le précédent, ou moins de 0,7 fois ? Après le lâcher, combien de temps après la
+   dernière pose vient le pas de récupération : peut-il venir 1,8 à 2,3 tours plus tard ? Est-il
+   en général plus court qu'un appui de tour ?
+10. T07d : au lâcher, les pieds sont-ils souvent masqués brièvement (par la boule, le filet ou le
+    corps) ? (une zone illisible des pieds en fin de lancer peut cacher un dernier appui)
+11. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
 
 ## À mesurer sur nos vidéos (T07, T09)
 

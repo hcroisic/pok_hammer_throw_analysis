@@ -120,3 +120,10 @@ TURN_UNREADABLE_RATIO_TOL: float = 1e-9
 
 HAND_SPEED_WINDOW_S = 0.10
 HAND_SPEED_POLYORDER = 3
+# v_max (T07f, relecture) : les images « both » ne sont privilégiées que si elles couvrent au moins
+# cette part des images finies du tour ; sinon v_max serait pris loin du pic (sans unité).
+HAND_SPEED_MIN_BOTH_RATIO: float = 0.5
+# Lissage de R_bras avant la perte de rayon (T07f, Q3) : même fenêtre que la vitesse (s), ordre 3.
+# Plancher de bruit mesuré : 1 cm de bruit sur Pₘ → perte « fantôme » de 0,9 à 1,7 cm
+# (test_radius_loss_noise_floor_with_1cm_noise : ≤ 3 cm).
+RADIUS_SMOOTH_WINDOW_S: float = 0.10
