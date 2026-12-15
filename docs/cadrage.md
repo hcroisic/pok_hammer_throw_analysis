@@ -301,6 +301,18 @@ Réponse de `GET /analyses/{id}`, avec des valeurs d'exemple :
 - **R3 composite** : un tour est « faible confiance » dès qu'une de ses métriques l'est (durée, appui, Δ, vitesse, rayon) ou que son pied levé contredit la latéralité (H1, T07h) ; `lowConfidenceReasons` dit lesquelles. La confiance globale est `low` si un tour l'est, s'il n'y a aucun tour, ou en cas d'inversion gauche/droite globale. Sur les vidéos du sprint 1, tout est `low` à cause de la vitesse et du rayon (`speed`, `radius`), faute d'images où les deux poignets sont fiables (`reliableRatio` 0,11 à 0,22, H13) : à revoir avec l'entraîneuse (question 8).
 - `series.json` : `interpolated` est un masque **par courbe** (`handsSpeed` : poignets ; `radius` : poignets et épaules ; `rightFootHeight` : talons et pointes), R1.
 
+**Précisions de l'API (T10, 2026-12-16)** :
+
+- Une entrée invalide donne **400** (et non le 422 par défaut de FastAPI), avec `{"detail": [{field, message}]}` ; les autres erreurs ont `{"detail": "<message>"}`.
+- **413** aussi pour une vidéo de plus de 30 s **réelles** (images / `captureFps`, R7 et R8) ; **415** si le fichier n'est pas un conteneur MP4 ou MOV (en-tête vérifié, pas seulement l'extension) ou si OpenCV ne décode pas sa première image.
+- `captureFps` : nombre > 0 et ≤ 1000. `handedness=left` est refusé (400) tant que le pipeline ne traite pas les gauchers.
+- Tant que l'analyse n'est pas `done`, `GET /analyses/{id}` renvoie `{id, status, progress, video, handedness, kpis: null, turns: [], quality: null, error}` ; une fois `done`, le contenu de `data/{id}/summary.json`. Un id qui n'est pas un UUID donne 404.
+- `progress` avance par étape : 0 en file, 0,05 pendant l'estimation de pose (plus de 95 % du temps), 0,9 puis 0,95 pendant les métriques et l'écriture, 1 à la fin.
+- Au redémarrage, une analyse `queued` ou `processing` passe en `failed` (« interrompue par un redémarrage du serveur »).
+- `GET /analyses/{id}/video` et `DELETE` arrivent avec les tâches 12 et 13. `DELETE` devra aussi effacer un éventuel `data/{id}/.partial/`, laissé par un arrêt brutal pendant l'écriture.
+- Taille : la limite exacte (300 Mo) s'applique à la copie de la vidéo. Le contrôle précoce sur `Content-Length` garde une marge de 64 Kio pour les autres champs du formulaire. Starlette reçoit tout le corps dans un fichier temporaire avant l'appel de la route : un envoi énorme occupe donc le disque temporaire avant le 413. C'est accepté pour un usage local.
+- File d'attente : une analyse envoyée attend son tour sans occuper de thread (`anyio.CapacityLimiter(1)`), dans l'ordre d'arrivée ; les routes de suivi restent disponibles pendant une analyse.
+
 Les types TypeScript du front (`Analysis`, `Kpis`, `Series`) se déduisent de ce JSON, comme `BoardData` au sprint 1 du cours Web.
 
 ### 7.3 Modèle de données
@@ -309,6 +321,7 @@ Les types TypeScript du front (`Analysis`, `Kpis`, `Series`) se déduisent de ce
 ANALYSES {
   id           TEXT      PK      -- UUID v7, généré par l'API
   status       TEXT              -- queued | processing | done | failed
+  progress     REAL              -- 0 à 1, par étape (ajout T10, pour `progress` du contrat)
   created_at   DATETIME  INDEX   -- liste triée par date
   started_at   DATETIME
   finished_at  DATETIME
@@ -372,7 +385,7 @@ Pendant le cadrage, trois calculs ont été vérifiés en Python : la spline (er
 - Fichier enregistré sous un nom généré, jamais sous le nom envoyé, pour éviter les chemins piégés.
 - CORS limité à l'origine du front.
 
-**Observabilité** : un log JSON par étape et par analyse, avec l'id, la durée de l'étape, la part d'images fiables, le nombre de trous et le plus long. Ces lignes alimentent les KPI techniques de la section 9.
+**Observabilité** : un log JSON par étape et par analyse, avec l'id, la durée de l'étape, la part d'images fiables, le nombre de trous et le plus long. Écart (T10) : le log de fin donne la part d'images fiables, la part d'images interpolées et le plus long trou, mais pas le nombre de trous, que `summary.json` n'expose pas encore. Ces lignes alimentent les KPI techniques de la section 9.
 
 **Docker Compose** : deux services, `api` (Python, MediaPipe) et `front` (Vite), plus un volume `data/`. Vérifier au sprint 0 que le paquet `mediapipe` s'installe dans l'image, surtout sur puce ARM ; sinon, lancer l'API dans un environnement virtuel.
 
@@ -412,7 +425,7 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 | 8 | Sprint 1 — Pipeline | Repérage manuel des appuis sur une vidéo, image par image | 0,5 | à compléter | Fait (T08 : Hindelang, 2 passages ; puis validation et reference-01 en T09) |
 | 9 | Sprint 1 — Pipeline | Validation : masquage artificiel, écart au repérage manuel, seuils finaux | 1 | à compléter | Fait (T09, décisions du 2026-12-11 : seuils gelés, interpolation option (c)) ; levers non tenus (H7) |
 | 9b | Sprint 1 — Hors estimation | T05b (inversions à 120 i/s), T06b, T07d (décision unique de tour, 4 relectures), T07e (R8 et R3 sur les appuis), T07f (vitesse et rayon), T07g (`hammer analyze`), T07h (ancrage H1) | 0 | à compléter | Fait ; c'est le dépassement du sprint 1 |
-| 10 | Sprint 2 — Application | API, tâche de fond, SQLite, cadence de capture, codes d'erreur (M1) | 2,5 |  | À faire |
+| 10 | Sprint 2 — Application | API, tâche de fond, SQLite, cadence de capture, codes d'erreur (M1) | 2,5 | à compléter | Fait (T10) : `POST`, suivi, liste, séries et points ; vidéo et suppression avec les tâches 12 et 13 |
 | 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 |  | À faire |
 | 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 |  | À faire |
 | 13 | Sprint 2 — Application | Suppression d'une analyse (S3) | 0,5 |  | À faire |

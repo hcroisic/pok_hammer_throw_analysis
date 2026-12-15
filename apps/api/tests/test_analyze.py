@@ -11,19 +11,25 @@ horizontal (vitesse attendue 2π·0,5·1,25 ≈ 3,93 m/s).
 import builtins
 import json
 import math
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import numpy as np
 import pytest
-from numpy.typing import NDArray
+from synthetic_pose import (
+    IMAGE_SIZE,
+    LOW_POINTS_S,
+    N_LANDMARKS,
+    RADIUS_M,
+    TURNS_PER_S,
+)
+from synthetic_pose import loader as _loader
+from synthetic_pose import synthetic_pose as _synthetic_pose
 
 from hammer.__main__ import main
 from hammer.analysis import (
     AnalysisError,
-    LoadedPose,
     analyze_pose,
     build_series,
     build_summary,
@@ -32,75 +38,6 @@ from hammer.analysis import (
     uuid7,
 )
 from hammer.pipeline.pose import PoseSequence
-
-N_LANDMARKS = 33
-IMAGE_SIZE = (432, 320)
-TIBIA_PX = 50.0
-GROUND_PX = 300.0
-LOW_POINTS_S = (0.4167, 1.2167, 2.0167, 2.8167)
-LIFTS_S = ((0.6667, 1.0), (1.4667, 1.8), (2.2667, 2.6))
-RADIUS_M = 0.50
-TURNS_PER_S = 1.25
-
-
-def _bump(t: NDArray[np.float64], start_s: float, end_s: float) -> NDArray[np.float64]:
-    inside = (t >= start_s) & (t <= end_s)
-    out = np.zeros_like(t)
-    out[inside] = np.sin(np.pi * (t[inside] - start_s) / (end_s - start_s))
-    return out
-
-
-def _synthetic_pose(
-    fps: float,
-    *,
-    duration_s: float = 3.3,
-    low_points_s: tuple[float, ...] = LOW_POINTS_S,
-    wrist_gap_s: tuple[float, float] | None = None,
-) -> PoseSequence:
-    n = int(round(duration_s * fps))
-    t = np.arange(n, dtype=np.float64) / fps
-    image = np.full((n, N_LANDMARKS, 3), 0.5)
-    width, height = IMAGE_SIZE
-    image[:, [25, 26], 1] = (GROUND_PX - TIBIA_PX) / height  # genoux
-    image[:, [27, 28, 29, 30, 31, 32], 1] = GROUND_PX / height  # chevilles, talons, pointes
-    image[:, [25, 27, 29, 31], 0] = 0.45  # jambe gauche
-    image[:, [26, 28, 30, 32], 0] = 0.55  # jambe droite
-    image[:, [11, 15, 23], 0] = 0.47
-    image[:, [12, 16, 24], 0] = 0.53
-    image[:, [11, 12], 1] = 0.30
-    image[:, [23, 24], 1] = 0.55
-    image[:, [15, 16], 1] = 0.55
-    for c in low_points_s:  # points bas des mains (+y en image)
-        image[:, [15, 16], 1] += (25.0 / height) * _bump(t, c - 0.146, c + 0.146)[:, None]
-    for a, b in LIFTS_S:  # levers du pied droit (talon et pointe)
-        image[:, [30, 32], 1] -= (25.0 / height) * _bump(t, a, b)[:, None]
-
-    world = np.zeros((n, N_LANDMARKS, 3))
-    world[:, 23] = (-0.12, 0.0, 0.0)
-    world[:, 24] = (0.12, 0.0, 0.0)
-    world[:, 11] = (-0.18, -0.45, 0.0)
-    world[:, 12] = (0.18, -0.45, 0.0)
-    theta = 2.0 * np.pi * TURNS_PER_S * t
-    radial = np.stack([np.cos(theta), np.zeros(n), np.sin(theta)], axis=1)
-    centre = np.array([0.0, -0.45, 0.0])
-    world[:, 15] = centre + (RADIUS_M - 0.05) * radial
-    world[:, 16] = centre + (RADIUS_M + 0.05) * radial
-    for lm, x in ((25, -0.10), (26, 0.10), (27, -0.10), (28, 0.10)):
-        world[:, lm] = (x, 0.45 if lm < 27 else 0.85, 0.0)
-    for lm, x in ((29, -0.10), (30, 0.10), (31, -0.10), (32, 0.10)):
-        world[:, lm] = (x, 0.90, 0.05 if lm > 30 else -0.05)
-    vis = np.ones((n, N_LANDMARKS))
-    if wrist_gap_s is not None:
-        gap = (t >= wrist_gap_s[0]) & (t <= wrist_gap_s[1])
-        vis[gap, 15] = 0.0
-    return PoseSequence(world, image, vis, t)
-
-
-def _loader(pose: PoseSequence) -> Callable[[Path, float], LoadedPose]:
-    def load(_video: Path, _fps: float) -> LoadedPose:
-        return LoadedPose(pose, IMAGE_SIZE, from_cache=False)
-
-    return load
 
 
 def _read(path: Path) -> Any:
@@ -449,3 +386,109 @@ def test_turn_low_confidence_aggregates_each_flag(flag: str) -> None:
     )
 
     assert summary.low_confidence is (flag != "none")
+
+
+# --- T10 : identifiant fourni par l'API, dossier existant, étapes ------------------------------
+
+
+def _api_dir(data_dir: Path, analysis_id: str) -> Path:
+    """Dossier tel que l'API le prépare : `data/<id>/video.mp4` déjà déposé."""
+    out = data_dir / analysis_id
+    out.mkdir(parents=True)
+    (out / "video.mp4").write_bytes(b"video")
+    return out
+
+
+def test_run_analysis_writes_into_existing_dir_of_given_id(
+    tmp_path: Path, synthetic_video: Path
+) -> None:
+    """T10 : l'API crée l'id et dépose la vidéo ; `run_analysis` écrit à côté, sans la toucher."""
+    analysis_id = str(uuid7())
+    out = _api_dir(tmp_path, analysis_id)
+
+    run = run_analysis(
+        synthetic_video,
+        240.0,
+        data_dir=tmp_path,
+        analysis_id=analysis_id,
+        plots=False,
+        pose_loader=_loader(_synthetic_pose(240.0)),
+    )
+
+    assert run.analysis_id == analysis_id
+    assert run.out_dir == out
+    assert sorted(p.name for p in out.iterdir()) == [
+        "landmarks.json",
+        "series.json",
+        "summary.json",
+        "video.mp4",
+    ]
+    assert (out / "video.mp4").read_bytes() == b"video"
+    assert _read(out / "summary.json")["id"] == analysis_id
+
+
+def test_run_analysis_with_given_id_cleans_partial_on_failure(
+    tmp_path: Path, synthetic_video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T10 : un échec d'écriture ne laisse ni `.partial/` ni `summary.json` ; la vidéo reste."""
+    import hammer.analysis as analysis
+
+    def boom(_result: object) -> dict[str, object]:
+        raise RuntimeError("disque plein")
+
+    monkeypatch.setattr(analysis, "build_series", boom)
+    analysis_id = str(uuid7())
+    out = _api_dir(tmp_path, analysis_id)
+
+    with pytest.raises(RuntimeError, match="disque plein"):
+        run_analysis(
+            synthetic_video,
+            240.0,
+            data_dir=tmp_path,
+            analysis_id=analysis_id,
+            pose_loader=_loader(_synthetic_pose(240.0)),
+        )
+
+    assert [p.name for p in out.iterdir()] == ["video.mp4"]
+
+
+def test_run_analysis_with_given_id_requires_existing_dir(
+    tmp_path: Path, synthetic_video: Path
+) -> None:
+    """T10 : un id fourni sans dossier préparé est une erreur de l'appelant."""
+    with pytest.raises(AnalysisError, match="dossier"):
+        run_analysis(
+            synthetic_video,
+            240.0,
+            data_dir=tmp_path,
+            analysis_id=str(uuid7()),
+            pose_loader=_loader(_synthetic_pose(240.0)),
+        )
+
+
+def test_run_analysis_reports_stages_in_order(tmp_path: Path, synthetic_video: Path) -> None:
+    """T10 : `on_stage` annonce pose, metrics puis writing (avancement et logs de l'API)."""
+    stages: list[str] = []
+
+    run_analysis(
+        synthetic_video,
+        240.0,
+        data_dir=tmp_path,
+        plots=False,
+        on_stage=stages.append,
+        pose_loader=_loader(_synthetic_pose(240.0)),
+    )
+
+    assert stages == ["pose", "metrics", "writing"]
+
+
+def test_run_analysis_passes_model_path_to_mediapipe(tmp_path: Path, synthetic_video: Path) -> None:
+    """T10 : l'API (Docker, `DATA_DIR=/app/data`) choisit le modèle ; sans pose_loader, un modèle
+    absent donne une `AnalysisError` qui nomme le chemin reçu."""
+    with pytest.raises(AnalysisError, match="ailleurs.task"):
+        run_analysis(
+            synthetic_video,
+            240.0,
+            data_dir=tmp_path,
+            model_path=tmp_path / "ailleurs.task",
+        )

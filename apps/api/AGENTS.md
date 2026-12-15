@@ -11,8 +11,13 @@
 - `src/hammer/video.py` (mode PRODUIRE) : métadonnées vidéo via `cv2` (`hammer info`, T01).
 - `src/hammer/annotate.py` (mode PRODUIRE) : lecteur image par image pour le repérage manuel
   (`hammer annotate`, T08) ; n'écrit rien, imprime le JSON à recopier dans `fixtures/reference/`.
-- `src/hammer/api/` : FastAPI, tâche de fond, SQLite.
+- `src/hammer/analysis.py` (mode PRODUIRE) : enchaîne le pipeline et écrit `data/<id>/`
+  (`hammer analyze`, T07g ; appelé par l'API, T10).
+- `src/hammer/api/` (mode PRODUIRE, T10) : `main.py` (routes, `create_app`), `settings.py`
+  (variables d'environnement), `store.py` (SQLite, sans ORM), `uploads.py` (R7, 413/415),
+  `worker.py` (tâche de fond, une analyse à la fois).
 - `tests/` en miroir de `src/hammer/` ; `tests/fixtures/reference/` en lecture seule.
+  `tests/synthetic_pose.py` et `tests/synthetic_mp4.py` sont partagés (`pythonpath = ["tests"]`).
 
 ## Conventions
 - Typage complet (mypy) ; numpy et scipy pour le calcul.
