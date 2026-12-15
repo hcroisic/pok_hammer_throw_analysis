@@ -31,6 +31,8 @@ telles qu'elles ont été citées ; **lien exact à ajouter** pour celles qui n'
 
 | H12 | L'avance du pied droit Δ_k se mesure par rapport au point bas **qui clôt le tour** où le pied se pose (le point bas qui suit la pose), et non au point bas le plus proche ; le 1er tour s'ouvre au dernier point bas des mains avant le 1er lever du pied droit, les cycles précédents sans appui simple étant des moulinets | T07c (`detect_turns` : association pose → point bas, Δ_k et φ_k ; découpage moulinets / tours, piste de H6) | Supposé (choix de T07c, 2026-12-10, pour éviter un saut de ± T_k sur une pose tardive) ; cadrage 6.1 dit « le point bas le plus proche » | à valider + **critique** (KPI principal) | « Quand vous dites que le pied droit se pose avant le point bas, c'est toujours le point bas qui suit la pose dans le même tour ? Et le premier tour commence-t-il au point bas qui précède le premier décollement du pied droit ? » ; « Pendant les moulinets, l'athlète fait-il parfois un pas d'ajustement (pied qui décolle) avant le premier vrai tour ? » ; « Après le lâcher, y a-t-il presque toujours un pas de récupération du pied droit ? » |
 
+| H13 | Pendant les tours, le segment poignet gauche → poignet droit est surtout **tangentiel** à la trajectoire des mains (perpendiculaire au rayon épaules → Pₘ). Un seul poignet donne alors une vitesse proche de celle de Pₘ (écart ≪ ω·d/2) | T07f (Q1 : vitesse calculée sur un seul poignet quand l'autre manque) | Supposé (étudiant, 2026-12-15) ; majorant si le segment est radial : ω·d/2 = 1,3 à 1,8 m/s à 2,5 tr/s (d = 17 à 23 cm, T09) | à mesurer : angle entre (P₁₆ − P₁₅) et (Pₘ − ½(P₁₁ + P₁₂)) sur les images des tours où les deux poignets sont vus, sur les 3 vidéos | Aucune : à mesurer. Question d'affichage associée : point 8 ci-dessous |
+
 ## Questions en attente pour le prochain échange
 
 Regroupées pour le tournage (tâche 2), avec les points ouverts de la section 12 du cadrage :
@@ -53,7 +55,10 @@ Regroupées pour le tournage (tâche 2), avec les points ouverts de la section 1
    le sol près de lui ? (validation : jamais à moins de 17 cm en 3D ; propre à ce geste ou général ?)
    La position de départ et celle des moulinets sont-elles toujours pieds écartés, à environ la
    largeur des épaules ? (T05b : un arrêt prolongé pieds joints masquerait les jambes en début de vidéo)
-8. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
+8. T07f (Q1) : sur un tour où un seul poignet est visible sur une partie du tour, vaut-il mieux
+   afficher une vitesse approximative, marquée comme telle, ou ne pas afficher de vitesse du tout
+   sur ce tour ? (décision provisoire : vitesse approximative marquée ; « pas du tout » → `None`)
+9. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
 
 ## À mesurer sur nos vidéos (T07, T09)
 

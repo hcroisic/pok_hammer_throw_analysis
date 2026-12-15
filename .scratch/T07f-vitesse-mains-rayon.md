@@ -102,4 +102,49 @@ trajectoires construites en secondes.
 
 ## Décisions
 
-- (à remplir pendant la tâche)
+- 2026-12-15 — **Q1 (provisoire, en attente de l'entraîneuse, question 8 du registre).**
+  - **Vitesse** : option (c). Quand un seul poignet est fiable, v(t) est la vitesse **de ce
+    poignet**, calculée sur ses propres segments continus, jamais sur un Pₘ reconstruit (pas de
+    saut de d/2 au changement de source). Ces images sont comptées **non fiables** pour R3 et
+    portent `wrist_source = "left"` ou `"right"` (`"both"` pour Pₘ). Si l'entraîneuse répond
+    « pas de vitesse du tout », la vitesse mono-poignet passe à `NaN` et v_max à `None` quand le
+    tour n'a pas d'image `"both"`.
+  - **Rayon** : option (a). R_bras n'est calculé que sur les images où les **deux** poignets
+    sont fiables. Un poignet seul décale le rayon de d/2 = 8,5 à 11,5 cm quelle que soit
+    l'orientation, du même ordre que les pertes qu'on veut voir : pas de rayon mono-poignet.
+  - L'argument « segment entre les poignets tangentiel » est l'hypothèse H13, à mesurer
+    (registre) ; il ne porte que sur la vitesse.
+- 2026-12-15 — **Q2** : une épaule interpolée exclut le rayon (même règle que les poignets, 2 cm
+  tenus jusqu'à ~ 55 ms seulement) ; elle n'affecte pas la vitesse des mains.
+- 2026-12-15 — **Q4** : la vitesse n'est donnée que si la fenêtre entière tient dans un segment
+  valide. Les images à moins d'une demi-fenêtre d'un bord de segment (début ou fin de vidéo,
+  trou, image exclue) sont `NaN` et non fiables ; un segment plus court que la fenêtre ne donne
+  rien. Raison : en bord de segment, Savitzky-Golay `mode="interp"` fait 1 à 2,6 % d'erreur sur
+  le cercle (mesuré, 2 à 2,5 tr/s, 120 et 240 i/s), contre < 0,1 % au centre ; CA8 exige ± 1 %.
+  Les bornes de tour ne sont pas des bords : la série est filtrée sur toute la vidéo, puis
+  découpée par tour.
+- 2026-12-15 — **Q6** : fenêtre de 0,10 s exprimée en secondes, convertie en nombre impair
+  d'images le plus proche (13 à 120 i/s, 25 à 240 i/s), ordre 3 ; constante dans `config.py`.
+- 2026-12-15 — **Tolérance R8 des métriques** : v_max à 120 et 240 i/s à ± 1 % l'une de l'autre
+  (même tolérance que CA8) ; rayon à ± 1 cm aux deux cadences.
+- 2026-12-15 — **Q5** : tour ouvert (borne `None`) → aucune métrique (`None`), comme les durées.
+  C'est l'**appelant** qui l'applique : `turn_speed_summary` ne reçoit que des bornes entières,
+  `end_frame` **inclus**. Un tour fermé sans aucune image fiable donne `v_max_mps = None`,
+  `t_v_max_s = None`, `low_confidence = True` (testé).
+- Q3 (référence de la perte de rayon) et Q7 (CA4) restent ouvertes : à trancher avant le test
+  « Perte de rayon » et avant la recette (tâche 14).
+- 2026-12-15 — **Tests de spécification indépendants de Q1** écrits (mode PRODUIRE, demandé par
+  l'étudiant) dans `apps/api/tests/pipeline/test_metrics.py` : CA8, vitesse R8 (2 tests), vrai maximum (ω croissant), tour sans image fiable,
+  rayon constant, exclusion (poignets interpolés, poignets `NaN`, épaule interpolée), bords de
+  fenêtre, segment trop court, R3 (25 % / 15 %). Interface attendue :
+  `hand_speed(positions, timestamps, interpolated) -> HandSpeed(speed_mps, reliable)`,
+  `arm_radius(positions, timestamps, interpolated) -> NDArray` (`NaN` sur les images exclues),
+  `turn_speed_summary(speed, timestamps, start_frame, end_frame) -> (v_max_mps, t_v_max_s,
+  low_confidence)`. Rouges tant que `metrics.py` n'existe pas ; vérifiés verts contre un
+  prototype jetable hors dépôt, et une version fausse (un poignet au lieu de Pₘ, maximum pris
+  au milieu du tour) en fait échouer 9. Poignets écartés de 0,20 m **selon le rayon** : un seul
+  poignet donnerait 0,50 ou 0,70 m et ω(r ± d/2). La marque xfail ne s'applique que si le module
+  est absent (`ModuleNotFoundError` sur `hammer.pipeline.metrics`) ; un module incomplet fait
+  échouer la collecte. `WINDOW_S = 0.10` est dupliqué dans le test : l'importer depuis
+  `config.py` quand la constante existera. Restent à écrire : Q1, perte de rayon (après Q3),
+  bruit.
