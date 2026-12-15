@@ -14,10 +14,10 @@ telles qu'elles ont été citées ; **lien exact à ajouter** pour celles qui n'
 
 | # | Hypothèse | Utilisée dans | Source | Statut | Question à poser à l'entraîneuse |
 | --- | --- | --- | --- | --- | --- |
-| H1 | Chez un droitier, le pied gauche reste au sol pendant tous les tours (transferts talon → pointe) ; le pied droit se lève (appui simple) et se repose (double appui) à chaque tour. Exception connue : le pas de rattrapage après le lâcher | T05 (identifier le pied droit malgré le miroir face/dos), T07 (KPI principal) | Castaldi et al. 2022 (revue, lien à ajouter) ; [Frontiers, 2024](https://www.frontiersin.org/journals/bioengineering-and-biotechnology/articles/10.3389/fbioe.2024.1449465/full) | **publiée, critique** | « Chez moi, le pied gauche décolle-t-il à un moment avant le lâcher ? » |
-| H2 | Droitier : rotation antihoraire vue de dessus ; gaucher : horaire, rôles des pieds inversés. Le sens est un paramètre | Cadrage section 1 ; pistes de T05 | Source publiée citée (lien à ajouter) | publiée | « Vos athlètes sont-ils tous droitiers ? » |
+| H1 | Chez un droitier, le pied gauche reste au sol pendant tous les tours (transferts talon → pointe) ; le pied droit se lève (appui simple) et se repose (double appui) à chaque tour. Exception connue : le pas de rattrapage après le lâcher | T05 (identifier le pied droit malgré le miroir face/dos), T07 (KPI principal) | Castaldi et al. 2022 (revue, lien à ajouter) ; [Frontiers, 2024](https://www.frontiersin.org/journals/bioengineering-and-biotechnology/articles/10.3389/fbioe.2024.1449465/full). Observé sur la vidéo de validation (lancer de l'étudiant, droitier, T05b, 2026-12-12) : seule la jambe droite se lève aux tours 1 à 3 (vidéo, et étiquettes brutes de MediaPipe à 240 i/s) | **publiée, critique** | « Chez moi, le pied gauche décolle-t-il à un moment avant le lâcher ? » |
+| H2 | Droitier : rotation antihoraire vue de dessus ; gaucher : horaire, rôles des pieds inversés. Le sens est un paramètre | Cadrage section 1 ; pistes de T05 | Source publiée citée (lien à ajouter). Vidéo de validation (lancer de l'étudiant, 2026-12-12) : droitier, rotation antihoraire | publiée | « Vos athlètes sont-ils tous droitiers ? » |
 | H3 | Aucune articulation ne dépasse 20 m/s par rapport au bassin | T04 (`MAX_LANDMARK_SPEED_MPS`) | Boule ≈ 27,9 m/s au lâcher chez les finalistes hommes ([Brian Mac](https://brianmac.co.uk/hammer/index.htm)). Estimation pour notre niveau (lancer ≈ 37 m) : boule ≈ 19 m/s, ≈ 10 rad/s, mains à 0,5-0,7 m de l'axe → 5-7 m/s | à mesurer (T09) | Aucune : à mesurer. Piste : seuil plus serré pour les mains (~12 m/s), à décider sur données |
-| H4 | Pendant un tour, les pieds sont écartés d'environ 50 cm, et se rapprochent à moins de 10 cm au croisement | T05 (dimensionnement de `SWAP_MIN_GAIN_M` et des tests) | Supposé | à mesurer | Aucune : l'entraîneuse raisonne en repères, pas en centimètres |
+| H4 | Pendant un tour, les pieds sont écartés d'environ 50 cm, et se rapprochent à moins de 10 cm au croisement | T05 / T05b (dimensionnement de `SWAP_COLLAPSE_DIST_M = 0,16 m`, `SWAP_CLEAN_DIST_M = 0,25 m` et `SWAP_PENALTY_M = 0,10 m` : garantit $d_{\perp,\min}(0,25) = 0,150\text{ m} < 0,16\text{ m}$ au croisement) | Supposé. Mesuré sur la validation (étudiant, T05b, 2026-12-14, 3 tours f=1062..1668, 240 i/s, visibilité ≥ 0,5, distance 3D L − R en coordonnées monde) : pointes médiane 52,3 cm (≈ 50 cm confirmé), mais minimum 17,3 cm (@1392), chevilles 19,3 cm, genoux 21,7 cm, p05 ≈ 23–25 cm : en appui simple, la jambe droite contourne la gauche en profondeur et en hauteur. Pendant la bascule miroir de MediaPipe (309..324), les paires tombent à 2,8–3,2 cm (genoux 9,3 cm) | **invalidée** pour le croisement (« moins de 10 cm » faux sur la validation : ≥ 17 cm en 3D) ; écart médian ≈ 50 cm confirmé ; à recouper sur une 2e vidéo | Les centimètres se mesurent (l'entraîneuse raisonne en repères). Question qualitative : « Pendant l'appui simple, à quel moment du tour le pied droit passe-t-il le plus près du pied gauche ? » |
 | H5 | Le point bas des mains est le point bas du marteau (mains, câble et boule alignés) | Cadrage 6.6, T07 (découpage en tours, avance du pied droit) | Littérature : en double appui, axe des pieds devant les hanches, devant les épaules, devant le câble ([Frontiers](https://www.frontiersin.org/journals/bioengineering-and-biotechnology/articles/10.3389/fbioe.2024.1449465/full), étude Konstanz, lien à ajouter). **Attention** : ce retard est mesuré entre les épaules et le câble ; les mains sont au bout des bras, sur la ligne du câble. Il ne prouve donc pas un décalage mains → boule | à mesurer | « Le point bas de la boule arrive-t-il en même temps que celui des mains ? » (qualitatif). Le décalage en ms se mesure : boule repérée à la main sur ~10 points bas, comparée aux mains. Ordre de grandeur si décalage : 10° à 10 rad/s ≈ 17 ms |
 | H6 | Un cycle est un moulinet si la ligne des hanches tourne de moins de 180°, un tour sinon | Cadrage 6.6, T07 | Cadrage | à valider + **risque technique** : la rotation des hanches subit le miroir face/dos (T05). Piste (littérature : les deux pieds restent au sol pendant les moulinets, lien à ajouter) : un cycle est un tour s'il contient une phase où **un** pied quitte le sol, quel que soit son étiquette → insensible au miroir | « Comment distinguez-vous à l'œil le dernier moulinet du premier tour ? » |
 | H7 | Pied droit « posé » = premier contact avec le sol après l'appui simple ; « levé » = dernier contact. Le pied se pose d'abord sur l'avant (supposé) : suivre la pointe plutôt que le talon | T07 (instants t_PD, appuis) | Convention des études sur l'instant de pose du pied droit (Hay, 1978 ; Frontiers 2024) ; « pose sur l'avant » : supposé | publiée (convention) ; pose sur l'avant à vérifier sur vidéo | « Votre "posé", c'est le premier contact ? » |
@@ -47,15 +47,29 @@ Regroupées pour le tournage (tâche 2), avec les points ouverts de la section 1
    Pendant les moulinets, un pas d'ajustement (pied qui décolle) avant le 1er vrai tour est-il
    courant ? Après le lâcher, le pied droit fait-il presque toujours un pas de récupération ?
    (T07c : un tel pas ne doit ouvrir ni ajouter de tour)
-7. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
+7. H4 : pendant l'appui simple, à quel moment du tour le pied droit passe-t-il le plus près du
+   pied gauche ? (qualitatif ; T05b : c'est là qu'un faux échange gauche/droite est le plus facile)
+   En appui simple, le pied droit passe-t-il au-dessus et derrière le pied gauche, ou rase-t-il
+   le sol près de lui ? (validation : jamais à moins de 17 cm en 3D ; propre à ce geste ou général ?)
+   La position de départ et celle des moulinets sont-elles toujours pieds écartés, à environ la
+   largeur des épaules ? (T05b : un arrêt prolongé pieds joints masquerait les jambes en début de vidéo)
+8. Toujours en suspens : disponibilité pour tester l'app à la fin, consentement des athlètes filmés.
 
 ## À mesurer sur nos vidéos (T07, T09)
 
 - H3 : vitesse maximale des mains et des pieds par rapport au bassin → seuil de `mark_missing`.
+  Première mesure (validation, T05b, 2026-12-12) : pointe du pied droit (32), images 1150..1260
+  à 240 i/s, positions monde à visibilité ≥ 0,5, différences finies entre images : médiane
+  4,88 m/s, p90 8,33 m/s, max 28,05 m/s. Le max dépasse 20 m/s : sauts aberrants de MediaPipe ou
+  bruit amplifié par les différences finies non lissées, à recouper ; statut inchangé.
 - H9 : mesuré sur Hindelang (T07a, 2026-12-06) : |Δy| entre pointes, médiane 22 px en appui simple
   (pics 44 / 36 / 34 px, décroissants) contre 2,7 px en double appui (max 10,5 px) : lever net
   chez cet athlète d'élite ; statut inchangé tant que la coach et une 2e vidéo n'ont pas confirmé.
-- H4 : écart des pieds en double appui et au croisement → `SWAP_MIN_GAIN_M`.
+- H4 : écart des pieds en double appui et au croisement → `SWAP_COLLAPSE_DIST_M`, `SWAP_CLEAN_DIST_M` et `SWAP_PENALTY_M`.
+  Première mesure (validation, T05b, 2026-12-14, voir le tableau) : séparation 3D minimale
+  17,3 cm aux pointes, 5 à 6 fois l'écrasement de la bulle miroir (2,8–3,2 cm). Repères
+  cinématiques associés (pointes 31/32, Savitzky-Golay ordre 3, fenêtre 80 ms) : v p90 ≈ 4,6–4,9 m/s,
+  a p90 ≈ 117–130 m/s² (fenêtre 50 ms : 190–203 m/s²), quasi identiques à 120 et 240 i/s.
 - H5 : décalage point bas mains / boule (boule repérée à la main, hors
   `apps/api/tests/fixtures/reference/`).
 - H8 : durées de tour et d'appui de notre athlète, à 120-240 i/s.
