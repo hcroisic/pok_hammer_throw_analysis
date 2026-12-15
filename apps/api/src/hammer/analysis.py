@@ -337,8 +337,8 @@ def build_summary(
             "rightFootLeadMs": [_num(k.turn.delta_s, 1000.0, 1) for k in turns],
             "singleSupportS": [_num(k.turn.single_support_s, digits=3) for k in turns],
             "doubleSupportS": [_num(k.turn.double_support_s, digits=3) for k in turns],
-            # Nom du contrat §7.2 ; l'unité est le m/s (R5).
-            "handsSpeedMaxMs": [
+            # m/s (R5) ; renommé de `handsSpeedMaxMs` en T11.
+            "handsSpeedMaxMps": [
                 None if k.speed is None else _num(k.speed.v_max_mps, digits=2) for k in turns
             ],
             "radiusMeanM": [
@@ -386,7 +386,7 @@ def _turn_detail(k: TurnSummary) -> dict[str, Any]:
         "rightFootLeadMs": _num(turn.delta_s, 1000.0, 1),
         "singleSupportS": _num(turn.single_support_s, digits=3),
         "doubleSupportS": _num(turn.double_support_s, digits=3),
-        "handsSpeedMaxMs": None if k.speed is None else _num(k.speed.v_max_mps, digits=2),
+        "handsSpeedMaxMps": None if k.speed is None else _num(k.speed.v_max_mps, digits=2),
         "handsSpeedMaxAtS": None if k.speed is None else _num(k.speed.t_v_max_s),
         "handsSpeedSource": None if k.speed is None else k.speed.v_max_source,
         "radiusMeanM": None if k.radius is None else _num(k.radius.mean_m, digits=3),

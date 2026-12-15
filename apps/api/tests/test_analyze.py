@@ -75,7 +75,7 @@ def test_analyze_pose_finds_three_known_turns_at_both_cadences(fps: float) -> No
     assert kpis["turnDurationsS"] == pytest.approx([0.8] * 3, abs=2.0 / fps)
     assert kpis["rightFootLeadMs"] == pytest.approx([216.7] * 3, abs=1000.0 / fps + 0.1)
     expected_v = 2.0 * math.pi * RADIUS_M * TURNS_PER_S
-    assert kpis["handsSpeedMaxMs"] == pytest.approx([expected_v] * 3, rel=0.02)
+    assert kpis["handsSpeedMaxMps"] == pytest.approx([expected_v] * 3, rel=0.02)
     assert kpis["radiusMeanM"] == pytest.approx([RADIUS_M] * 3, abs=0.005)
     assert kpis["radiusLossMaxCm"] == pytest.approx([0.0] * 3, abs=0.2)
     assert summary["quality"]["anchoring"]["mismatchedTurns"] == []
@@ -93,7 +93,7 @@ def test_summary_units_follow_api_contract() -> None:
         "turnDurationsS",
         "rightFootLeadMs",
         "doubleSupportS",
-        "handsSpeedMaxMs",
+        "handsSpeedMaxMps",
         "radiusLossMaxCm",
     }
     first = summary["turns"][0]
@@ -180,7 +180,7 @@ def test_open_turn_values_are_null_not_zero() -> None:
     last = summary["turns"][-1]
     assert last["endLowPointS"] is None
     assert last["rightFootLeadMs"] is None
-    assert last["handsSpeedMaxMs"] is None
+    assert last["handsSpeedMaxMps"] is None
     assert summary["kpis"]["radiusLossMaxCm"][-1] is None
 
 

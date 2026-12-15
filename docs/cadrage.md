@@ -286,7 +286,7 @@ Réponse de `GET /analyses/{id}`, avec des valeurs d'exemple :
     "turnDurationsS": [0.62, 0.55, 0.51, 0.48],
     "rightFootLeadMs": [96, 88, 71, 54],
     "doubleSupportS": [0.33, 0.27, 0.25, 0.25],
-    "handsSpeedMaxMs": [6.1, 7.2, 8.0, 8.6],
+    "handsSpeedMaxMps": [6.1, 7.2, 8.0, 8.6],
     "radiusLossMaxCm": [3, 4, 7, 9]
   },
   "quality": { "reliableRatio": 0.93, "interpolatedRatio": 0.05, "longestGapMs": 83, "timingPrecisionMs": 4, "confidence": "high" },
@@ -296,12 +296,12 @@ Réponse de `GET /analyses/{id}`, avec des valeurs d'exemple :
 
 **Précisions du Jalon 1 (T07g, 2026-12-15)**, reprises par `hammer analyze` dans `summary.json` :
 
-- `handsSpeedMaxMs` vaut des **m/s** malgré son nom (à renommer `handsSpeedMaxMps` au sprint 2, avec le front) ; `rightFootLeadMs` en ms, `radiusLossMaxCm` en cm ; une valeur non mesurable vaut `null`, jamais 0.
+- `handsSpeedMaxMps` en **m/s** (renommé de `handsSpeedMaxMs` en T11 ; les analyses plus anciennes gardent l'ancienne clé, et le front affiche alors « — ») ; `rightFootLeadMs` en ms, `radiusLossMaxCm` en cm ; une valeur non mesurable vaut `null`, jamais 0.
 - `quality` porte sur les **images des tours fermés** (du 1er point bas d'ouverture au dernier de clôture ; toute la vidéo s'il n'y en a aucun) : `reliableRatio` = part des images où la vitesse vient des **deux poignets non interpolés** ; `interpolatedRatio` = part des images où au moins un point utile (épaules, poignets, jambes, pieds) est interpolé ; `longestGapMs` = plus longue suite d'images où un poignet manque ; `timingPrecisionMs` = 1 image (R9) ; `imprecise` = cadence < 120 i/s (R9).
 - **R3 composite** : un tour est « faible confiance » dès qu'une de ses métriques l'est (durée, appui, Δ, vitesse, rayon) ou que son pied levé contredit la latéralité (H1, T07h) ; `lowConfidenceReasons` dit lesquelles. La confiance globale est `low` si un tour l'est, s'il n'y a aucun tour, ou en cas d'inversion gauche/droite globale. Sur les vidéos du sprint 1, tout est `low` à cause de la vitesse et du rayon (`speed`, `radius`), faute d'images où les deux poignets sont fiables (`reliableRatio` 0,11 à 0,22, H13) : à revoir avec l'entraîneuse (question 8).
 - `series.json` : `interpolated` est un masque **par courbe** (`handsSpeed` : poignets ; `radius` : poignets et épaules ; `rightFootHeight` : talons et pointes), R1.
 
-**Précisions de l'API (T10, 2026-12-16)** :
+**Précisions de l'API (T10, 2026-12-15)** :
 
 - Une entrée invalide donne **400** (et non le 422 par défaut de FastAPI), avec `{"detail": [{field, message}]}` ; les autres erreurs ont `{"detail": "<message>"}`.
 - **413** aussi pour une vidéo de plus de 30 s **réelles** (images / `captureFps`, R7 et R8) ; **415** si le fichier n'est pas un conteneur MP4 ou MOV (en-tête vérifié, pas seulement l'extension) ou si OpenCV ne décode pas sa première image.
@@ -344,9 +344,20 @@ Les séries vivent dans `data/{id}/landmarks.json` et `data/{id}/series.json`. U
 | Route | Page | Composants | Données (TanStack Query) |
 | --- | --- | --- | --- |
 | `/` | Déposer | `UploadForm` : fichier, cadence de capture, main forte | `useCreateAnalysis` : `useMutation` sur `POST /analyses`, puis navigation vers `/analyses/:id` |
-| `/analyses/:id` | Analyse | `StatusBanner`, `TurnTable`, `MetricChart` × 3, `VideoOverlay` | `useAnalysis` : `useQuery` interrogé chaque seconde tant que le statut n'est pas final ; `useSeries` et `useLandmarks` une fois `done` |
+| `/analyses/:id` | Analyse | `StatusBanner`, `QualitySummary`, `TurnTable`, `CursorReadout`, `MetricChart` × 3, `VideoOverlay` (S2) | `useAnalysis` : `useQuery` interrogé chaque seconde tant que le statut n'est pas final ; `useSeries` et `useLandmarks` une fois `done` |
 | `/analyses` | Historique (Could) | `AnalysisList` | `useAnalyses` ; suppression par `useMutation`, puis invalidation de la liste |
 | `*` | Introuvable | — | — |
+
+**Réalisation T11 (2026-12-15)** :
+- **Courbes** : SVG écrit à la main, sans bibliothèque de graphiques. Les fonctions de géométrie sont pures et testées dans `lib/chart.ts`.
+  - Une valeur absente coupe la courbe (R2), les images interpolées sont hachurées (R1).
+  - Les points bas sont en pointillés, les levers et poses du pied droit en marqueurs ; une bande par tour.
+  - Les trois courbes partagent l'axe des temps et le curseur (souris ou flèches du clavier), avec une seule lecture des trois valeurs.
+  - La fenêtre est centrée par défaut sur les tours, avec un bouton « toute la vidéo ».
+  - Couleur de série : bleu de la palette de référence, validé ; les couleurs de statut sont réservées aux badges, toujours avec une icône et un libellé.
+- **Tableau par tour** : il sert aussi de vue tabulaire des courbes, et sélectionner un tour le met en évidence sur les courbes.
+- **Thème** : l'application est en thème clair ; les valeurs sombres des courbes sont prêtes (classe `.dark`).
+- **État local** : seuls l'image sous le curseur et le tour sélectionné sont locaux. L'image sous le curseur sera partagée avec la vidéo en S2.
 
 Comme au sprint 1 du cours Web, les données descendent de la page vers les composants par props. Le seul état local est l'instant de lecture de la vidéo (`useState`), partagé entre `VideoOverlay` et les courbes pour surligner l'image courante (S2).
 
@@ -426,7 +437,7 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 | 9 | Sprint 1 — Pipeline | Validation : masquage artificiel, écart au repérage manuel, seuils finaux | 1 | à compléter | Fait (T09, décisions du 2026-12-11 : seuils gelés, interpolation option (c)) ; levers non tenus (H7) |
 | 9b | Sprint 1 — Hors estimation | T05b (inversions à 120 i/s), T06b, T07d (décision unique de tour, 4 relectures), T07e (R8 et R3 sur les appuis), T07f (vitesse et rayon), T07g (`hammer analyze`), T07h (ancrage H1) | 0 | à compléter | Fait ; c'est le dépassement du sprint 1 |
 | 10 | Sprint 2 — Application | API, tâche de fond, SQLite, cadence de capture, codes d'erreur (M1) | 2,5 | à compléter | Fait (T10) : `POST`, suivi, liste, séries et points ; vidéo et suppression avec les tâches 12 et 13 |
-| 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 |  | À faire |
+| 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 | à compléter | Fait (T11) : dépôt, suivi, tableau par tour, 3 courbes synchronisées ; rendu visuel à vérifier dans le navigateur |
 | 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 |  | À faire |
 | 13 | Sprint 2 — Application | Suppression d'une analyse (S3) | 0,5 |  | À faire |
 | 14 | Clôture | Recette des 10 critères d'acceptance | 0,5 |  | À faire |

@@ -34,9 +34,9 @@
   - `make check` ;
   - essai réel avec `curl` sur `reference-01` : les KPI doivent être identiques à ceux du
     Jalon 1.
-- Statut : fait (2026-12-16), en attente de relecture
+- Statut : fait (2026-12-15), en attente de relecture
 
-## Décisions (2026-12-16, plan approuvé)
+## Décisions (2026-12-15, plan approuvé)
 
 - **Configuration** : variables d'environnement lues par `os.environ`, sans pydantic-settings :
   - `DATA_DIR`, défaut `data/` du dépôt ;
@@ -72,7 +72,7 @@
   n'apparaissaient pas (uvicorn ne configure que ses loggers). `hammer.api` a maintenant son
   handler, au niveau `LOG_LEVEL`.
 
-**Essai réel (2026-12-16)** : `uvicorn` sur le port 8765, avec `DATA_DIR` dans un dossier
+**Essai réel (2026-12-15)** : `uvicorn` sur le port 8765, avec `DATA_DIR` dans un dossier
 temporaire.
 - `POST` de `reference-01.mp4` (62 Mo, 240 i/s) : **202 en 0,34 s** (CA1 : moins de 2 s). Un
   `.txt` donne 415.
@@ -92,7 +92,7 @@ temporaire.
 - Avancement image par image : il demande un rappel dans `pipeline/pose.py` (mode APPRENDRE).
 - Le renommage `handsSpeedMaxMs` → `handsSpeedMaxMps` se fera avec le front (tâche 11).
 
-## Relecture `code-reviewer` (2026-12-16)
+## Relecture `code-reviewer` (2026-12-15)
 
 Rien de bloquant. Chaque correctif est précédé d'un test rouge quand le défaut se teste.
 - **M1, attente du verrou** : une analyse en file gardait un thread du pool d'anyio (40 au plus,
