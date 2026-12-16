@@ -1,5 +1,6 @@
 /**
- * Captures des pages (T11b, `make screenshots`) : 10 états × 2 largeurs, dans `screenshots/`.
+ * Captures des pages (T11b, `make screenshots`) : 13 états × 2 largeurs, dans `screenshots/`
+ * (dont 3 avec la vidéo synthétique de T12).
  * Lues par l'agent et par `ui-reviewer`. `animations: 'disabled'` fige barres de progression et
  * indicateurs de chargement : les PNG de `queued` et `processing` restent identiques d'une fois
  * sur l'autre.
@@ -21,6 +22,7 @@ import {
   mockApi,
   mockDone,
   ok,
+  landmarks,
   pending,
   series,
 } from './mockApi'
@@ -33,10 +35,15 @@ const VIEWPORTS = [
   { label: '390', size: { width: 390, height: 844 } },
 ] as const
 
-async function shoot(page: Page, state: string, label: string): Promise<void> {
+async function shoot(
+  page: Page,
+  state: string,
+  label: string,
+  fullPage = true,
+): Promise<void> {
   await page.screenshot({
     path: `${OUT}${state}-${label}.png`,
-    fullPage: true,
+    fullPage,
     animations: 'disabled',
     caret: 'hide',
   })
@@ -141,7 +148,8 @@ for (const { label, size } of VIEWPORTS) {
       await expect(
         page.getByRole('slider', { name: /^Vitesse des mains/ }),
       ).toHaveAttribute('aria-valuetext', /^\d+,\d{3} s : /)
-      await shoot(page, 'done-curseur', label)
+      // Vue d'écran : en pleine page, le bloc collant laisserait un vide au-dessus de la vidéo.
+      await shoot(page, 'done-curseur', label, false)
     })
 
     test('done-video-entiere', async ({ page }) => {
@@ -158,6 +166,8 @@ for (const { label, size } of VIEWPORTS) {
       await mockApi(page, {
         analysis: () => ok(legacy()),
         series: () => ok(series),
+        landmarks: () => ok(landmarks),
+        video: 'synthetic',
       })
       await page.goto(ANALYSIS)
       await expect(page.getByRole('slider')).toHaveCount(3)
@@ -166,6 +176,49 @@ for (const { label, size } of VIEWPORTS) {
         .getByRole('columnheader', { name: /Vitesse max/ })
         .scrollIntoViewIfNeeded()
       await shoot(page, 'ancienne-analyse', label)
+    })
+
+    // T12 : en pause sur le lever du pied droit du tour 1 (2e événement après l'ouverture), où
+    // le bras gauche passe derrière le corps : points interpolés et étiquette visibles.
+    test('video', async ({ page }) => {
+      await mockDone(page)
+      await page.goto(ANALYSIS)
+      const overlay = page.locator('svg.overlay-svg')
+      await expect(overlay).toHaveAttribute('data-frame', /\d+/)
+      const next = page.getByRole('button', { name: 'Événement suivant' })
+      await next.click()
+      await expect(page.getByText(/^Point bas · à cette image$/)).toBeVisible()
+      await next.click()
+      await expect(
+        page.getByText('Lever du pied droit (T1) · à cette image'),
+      ).toBeVisible()
+      await page.mouse.move(0, 0)
+      await shoot(page, 'video', label)
+    })
+
+    // Ce que l'écran montre en descendant vers les courbes : le bloc collant (vidéo, valeurs).
+    test('video-defilee', async ({ page }) => {
+      await mockDone(page)
+      await page.goto(ANALYSIS)
+      await expect(page.locator('svg.overlay-svg')).toHaveAttribute(
+        'data-frame',
+        /\d+/,
+      )
+      await page.getByRole('button', { name: 'Événement suivant' }).click()
+      await page
+        .getByRole('slider', { name: /^Hauteur du pied droit/ })
+        .scrollIntoViewIfNeeded()
+      await page.mouse.move(0, 0)
+      await shoot(page, 'video-defilee', label, false)
+    })
+
+    test('video-illisible', async ({ page }) => {
+      await mockDone(page, 'unreadable')
+      await page.goto(ANALYSIS)
+      await expect(
+        page.getByText(/Ce navigateur ne lit pas cette vidéo/),
+      ).toBeVisible()
+      await shoot(page, 'video-illisible', label)
     })
 
     test('introuvable', async ({ page }) => {

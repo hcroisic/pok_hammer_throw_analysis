@@ -9,6 +9,8 @@ import { E2E_PORT as port, MOCK_API_URL } from './e2e/env'
 
 export default defineConfig({
   testDir: './e2e',
+  // Vidéo synthétique fabriquée avant les tests, jamais commitée (T12).
+  globalSetup: './e2e/globalSetup.ts',
   outputDir: './test-results',
   fullyParallel: false,
   workers: 1,

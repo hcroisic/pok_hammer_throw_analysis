@@ -27,9 +27,21 @@ describe('CursorReadout : une lecture pour les trois courbes', () => {
     expect(text).toContain('0,30 tibia (interpolé)')
   })
 
-  it('sans curseur : une consigne', () => {
+  it('sans curseur : une consigne, au doigt comme à la souris (M6)', () => {
     expect(
       textOf(renderHtml(<CursorReadout series={series()} index={null} />)),
-    ).toContain('Survolez une courbe')
+    ).toBe(
+      'Touchez ou survolez une courbe pour choisir un instant ; flèches du clavier : image par image.',
+    )
+  })
+
+  it('avec la vidéo, la consigne commence par elle (T12)', () => {
+    expect(
+      textOf(
+        renderHtml(<CursorReadout series={series()} index={null} withVideo />),
+      ),
+    ).toBe(
+      'Lisez la vidéo, touchez ou survolez une courbe pour choisir un instant ; flèches du clavier : image par image.',
+    )
   })
 })

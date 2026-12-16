@@ -3,7 +3,13 @@
  * jusqu'à `done` ou `failed` (CA3) ; les séries ne sont demandées qu'une fois l'analyse finie.
  */
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ApiError, createAnalysis, getAnalysis, getSeries } from './client'
+import {
+  ApiError,
+  createAnalysis,
+  getAnalysis,
+  getLandmarks,
+  getSeries,
+} from './client'
 import type { AnalysisStatus, Handedness } from './types'
 
 export const POLL_INTERVAL_MS = 1000
@@ -67,5 +73,15 @@ export function useSeries(id: string, enabled: boolean) {
     queryFn: () => getSeries(id),
     enabled,
     staleTime: Infinity, // une analyse terminée ne change plus
+  })
+}
+
+/** Squelette (T12) : demandé une fois l'analyse finie, comme les séries. */
+export function useLandmarks(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['landmarks', id],
+    queryFn: () => getLandmarks(id),
+    enabled,
+    staleTime: Infinity,
   })
 }

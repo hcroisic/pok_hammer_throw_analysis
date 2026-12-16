@@ -5,7 +5,9 @@ import {
   createAnalysis,
   errorMessage,
   getAnalysis,
+  getLandmarks,
   getSeries,
+  videoUrl,
 } from './client'
 
 function jsonResponse(
@@ -127,5 +129,28 @@ describe('API injoignable (relecture T11, M1)', () => {
     expect(error).toBeInstanceOf(ApiError)
     expect(error.status).toBe(0)
     expect(error.message).toContain('API injoignable')
+  })
+})
+
+describe('squelette et vidéo (T12)', () => {
+  it('getLandmarks lit /analyses/{id}/landmarks', async () => {
+    const body = {
+      captureFps: 240,
+      imageSize: [1920, 1080],
+      points: [],
+      interpolated: [],
+    }
+    const fetchMock = vi.fn(async () => jsonResponse(200, body))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(getLandmarks('a b')).resolves.toEqual(body)
+    expect(fetchMock).toHaveBeenCalledWith(
+      apiUrl('/analyses/a%20b/landmarks'),
+      undefined,
+    )
+  })
+
+  it('videoUrl donne l’adresse lue par le lecteur (Range géré par l’API)', () => {
+    expect(videoUrl('a b')).toBe(apiUrl('/analyses/a%20b/video'))
   })
 })

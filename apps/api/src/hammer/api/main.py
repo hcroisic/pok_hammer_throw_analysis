@@ -35,6 +35,8 @@ MAX_CAPTURE_FPS = 1000.0
 # `Content-Length` d'un formulaire compte aussi les autres champs et les séparateurs : le contrôle
 # précoce garde cette marge ; la limite exacte est appliquée à la copie (relecture T10, M3).
 FORM_OVERHEAD_BYTES = 64 * 1024
+# Extensions stockées par `uploads.stored_name` (R7) → type servi par `GET /analyses/{id}/video`.
+VIDEO_MEDIA_TYPES = {".mp4": "video/mp4", ".mov": "video/quicktime"}
 
 
 class _StderrHandler(logging.Handler):
@@ -243,6 +245,20 @@ def create_app(settings: Settings | None = None, pose_loader: PoseLoader | None 
     def get_landmarks(analysis_id: str) -> FileResponse:
         path = _result_file(analysis_id, "landmarks.json")
         return FileResponse(path, media_type="application/json")
+
+    @app.get("/analyses/{analysis_id}/video")
+    def get_video(analysis_id: str) -> FileResponse:
+        """Vidéo envoyée, pour le squelette (T12). Quel que soit le statut : elle existe dès
+        l'envoi et reste après un échec. `FileResponse` gère `Range` (206, ou 416 hors du
+        fichier), dont le lecteur du navigateur a besoin pour sauter dans la vidéo."""
+        row = _row(analysis_id)
+        # Chemin rebâti depuis l'id stocké et le seul nom de fichier (jamais un chemin reçu).
+        name = Path(row["video_path"]).name
+        path = cfg.data_dir / row["id"] / name
+        if not path.is_file():
+            raise HTTPException(404, "Vidéo introuvable")
+        media_type = VIDEO_MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream")
+        return FileResponse(path, media_type=media_type)
 
     return app
 

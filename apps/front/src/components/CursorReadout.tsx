@@ -25,15 +25,20 @@ const ROWS: { key: SeriesKey; label: string; format: (v: number) => string }[] =
 export function CursorReadout({
   series,
   index,
+  withVideo = false,
 }: {
   series: Series
   index: number | null
+  /** La vidéo est là : elle aussi fixe l'instant (T12). */
+  withVideo?: boolean
 }) {
   if (index === null || index < 0 || index >= series.t.length) {
     return (
       <Text fontSize="sm" color="fg.muted">
-        Survolez une courbe (ou utilisez les flèches du clavier) pour lire les
-        valeurs.
+        {withVideo
+          ? 'Lisez la vidéo, touchez ou survolez une courbe'
+          : 'Touchez ou survolez une courbe'}{' '}
+        pour choisir un instant ; flèches du clavier : image par image.
       </Text>
     )
   }

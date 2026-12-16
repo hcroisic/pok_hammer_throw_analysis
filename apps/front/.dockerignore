@@ -22,3 +22,5 @@ screenshots/
 test-results/
 playwright-report/
 blob-report/
+# Vidéo synthétique des tests (T12) : refaite à chaque besoin.
+e2e/.cache/

@@ -246,6 +246,7 @@ T12, pour ceux marqués « tout de suite ».
 **À reporter en T12 ou dans la passe design** :
 - M5 : le formulaire bloque sans dire pourquoi.
 - M6 : consigne et comportement du curseur au doigt (`onPointerDown`, `pointerleave` au doigt).
+  → Fait en T12 (`.scratch/T12-video-squelette.md`).
 - B1 : anneau de focus à 2,56:1.
 - B2 : tour sélectionné peu visible sur les courbes.
 - B3 : légende « interpolé » sans zone hachurée dans la fenêtre.

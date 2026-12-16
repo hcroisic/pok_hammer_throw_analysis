@@ -2,7 +2,13 @@
  * Appels à l'API (cadrage §7.2). L'URL de base vient de `VITE_API_URL` (défaut : l'API locale de
  * `make dev`, dont le CORS accepte http://localhost:5173).
  */
-import type { Analysis, CreatedAnalysis, Handedness, Series } from './types'
+import type {
+  Analysis,
+  CreatedAnalysis,
+  Handedness,
+  Landmarks,
+  Series,
+} from './types'
 
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
 
@@ -73,4 +79,14 @@ export function getAnalysis(id: string): Promise<Analysis> {
 
 export function getSeries(id: string): Promise<Series> {
   return request<Series>(`/analyses/${encodeURIComponent(id)}/series`)
+}
+
+/** Points image par image, pour le squelette (T12). */
+export function getLandmarks(id: string): Promise<Landmarks> {
+  return request<Landmarks>(`/analyses/${encodeURIComponent(id)}/landmarks`)
+}
+
+/** Adresse de la vidéo pour `<video src>` : le lecteur fait ses requêtes `Range` lui-même. */
+export function videoUrl(id: string): string {
+  return apiUrl(`/analyses/${encodeURIComponent(id)}/video`)
 }

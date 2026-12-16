@@ -11,13 +11,7 @@
  * prise pour un point bas (M1).
  */
 import { Box, HStack, Text } from '@chakra-ui/react'
-import {
-  useId,
-  useLayoutEffect,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-} from 'react'
+import { useId, type KeyboardEvent, type PointerEvent } from 'react'
 import {
   extentWithin,
   linearScale,
@@ -29,6 +23,13 @@ import {
   xTickCount,
   type TurnBand,
 } from '../lib/chart'
+import { useWidth } from './useWidth'
+
+/**
+ * Origine d'un changement de curseur (T12) : la page ignore le survol pendant la lecture de la
+ * vidéo, mais un appui ou une touche la met en pause et la fait sauter à cette image.
+ */
+export type CursorSource = 'hover' | 'press' | 'key'
 
 export interface ChartMarker {
   t: number
@@ -46,7 +47,7 @@ export interface MetricChartProps {
   lowPoints: number[]
   markers: ChartMarker[]
   cursorIndex: number | null
-  onCursor: (index: number | null) => void
+  onCursor: (index: number | null, source: CursorSource) => void
   selectedTurn: number | null
   format: (value: number) => string
 }
@@ -62,29 +63,6 @@ const HEIGHT_PER_WIDTH = 150 / 800
 const MARGIN = { top: 10, right: 12, bottom: 22, left: 52 }
 /** Largeur minimale d'une zone hachurée : une image isolée à 240 i/s ne fait que 1 à 3 px. */
 const HATCH_MIN_WIDTH = 6
-
-/**
- * Largeur affichée d'un élément, suivie par `ResizeObserver` (sans dépendance). Mesurée avant que
- * le navigateur peigne (`useLayoutEffect`) ; `FALLBACK_WIDTH` tant qu'elle ne l'est pas. La ref de
- * rappel suit le nœud, même s'il n'apparaît qu'après coup (courbe d'abord sans données).
- */
-function useWidth() {
-  const [node, setNode] = useState<HTMLDivElement | null>(null)
-  const [width, setWidth] = useState(FALLBACK_WIDTH)
-  useLayoutEffect(() => {
-    if (!node) return
-    const measure = () => {
-      const measured = node.getBoundingClientRect().width
-      if (measured > 0) setWidth(measured)
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [node])
-  return [setNode, width] as const
-}
 
 /** Motif de hachures à 45° (R1), le même dans la courbe et dans la case de légende. */
 function HatchPattern({ id }: { id: string }) {
@@ -148,7 +126,7 @@ export function MetricChart({
   format,
 }: MetricChartProps) {
   const hatchId = `hatch-${useId().replace(/:/g, '')}`
-  const [measureRef, width] = useWidth()
+  const [measureRef, width] = useWidth(FALLBACK_WIDTH)
   // Échelle y sur les seules images affichées : un pic hors fenêtre n'écrase pas les tours.
   const range = extentWithin(t, values, domainT)
   const heading = `${title} (${unit})`
@@ -200,9 +178,9 @@ export function MetricChart({
   const onKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
     const step = event.shiftKey ? 10 : 1
     const from = cursor === null ? first : clampIndex(cursor)
-    if (event.key === 'ArrowRight') onCursor(clampIndex(from + step))
-    else if (event.key === 'ArrowLeft') onCursor(clampIndex(from - step))
-    else if (event.key === 'Escape') onCursor(null)
+    if (event.key === 'ArrowRight') onCursor(clampIndex(from + step), 'key')
+    else if (event.key === 'ArrowLeft') onCursor(clampIndex(from - step), 'key')
+    else if (event.key === 'Escape') onCursor(null, 'key')
     else return
     event.preventDefault()
   }
@@ -244,10 +222,18 @@ export function MetricChart({
         aria-valuetext={valueText}
         tabIndex={0}
         className="viz-chart"
-        onPointerMove={(event) =>
-          onCursor(clampIndex(nearestIndex(t, timeAt(event))))
+        // M6 : un doigt posé ou glissé fixe l'instant ; le lever (ou sortir la souris) le garde,
+        // car c'est aussi l'image affichée par la vidéo (T12).
+        onPointerDown={(event) =>
+          onCursor(clampIndex(nearestIndex(t, timeAt(event))), 'press')
         }
-        onPointerLeave={() => onCursor(null)}
+        onPointerMove={(event) =>
+          onCursor(
+            clampIndex(nearestIndex(t, timeAt(event))),
+            // Souris ou stylet qui survole ; un doigt posé a toujours un bouton.
+            event.buttons === 0 ? 'hover' : 'press',
+          )
+        }
         onKeyDown={onKeyDown}
       >
         <defs>

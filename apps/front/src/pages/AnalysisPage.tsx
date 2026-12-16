@@ -1,43 +1,52 @@
 /**
  * Page « Analyse » (`/analyses/:id`, cadrage §7.4) : statut suivi chaque seconde (CA3), puis
- * qualité, tableau par tour et trois courbes synchronisées. État local : l'image sous le curseur
- * (partagée par les courbes, et plus tard par la vidéo, S2) et le tour sélectionné.
+ * qualité, tableau par tour, puis vidéo avec squelette et trois courbes synchronisées (T12). État
+ * local : l'instant courant (partagé par la vidéo et les courbes) et le tour sélectionné.
  */
-import {
-  Box,
-  Button,
-  HStack,
-  Heading,
-  Spinner,
-  Stack,
-  Text,
-} from '@chakra-ui/react'
+import { Box, Button, Heading, Spinner, Stack, Text } from '@chakra-ui/react'
 import { useMemo, useState } from 'react'
 import { Link as RouterLink, useParams } from 'react-router'
-import { ApiError } from '../api/client'
-import { useAnalysis, useSeries } from '../api/hooks'
-import type { Analysis, Series } from '../api/types'
+import { ApiError, videoUrl } from '../api/client'
+import { useAnalysis, useLandmarks, useSeries } from '../api/hooks'
+import type { Analysis, Landmarks, Series } from '../api/types'
 import { CursorReadout } from '../components/CursorReadout'
-import { MetricChart, type ChartMarker } from '../components/MetricChart'
+import {
+  MetricChart,
+  type ChartMarker,
+  type CursorSource,
+} from '../components/MetricChart'
 import { QualitySummary } from '../components/QualitySummary'
 import { StatusBanner } from '../components/StatusBanner'
 import { TurnTable } from '../components/TurnTable'
-import { focusDomain, turnBands } from '../lib/chart'
+import { VideoOverlay, type SeekRequest } from '../components/VideoOverlay'
+import { focusDomain, nearestIndex, turnBands } from '../lib/chart'
 
 const tibias = (v: number) => v.toFixed(1).replace('.', ',')
 const twoDigits = (v: number) => v.toFixed(2).replace('.', ',')
 
-function Charts({
+/**
+ * Section « Vidéo et courbes » (T12) : un seul instant courant (`cursorIndex`, numéro d'image)
+ * partagé par la vidéo, la lecture des valeurs et les trois courbes (cadrage §7.4). L'état vit
+ * ici, et non dans la page : le tableau ne se redessine pas à chaque image de la lecture.
+ */
+function VideoAndCharts({
   analysis,
   series,
+  landmarks,
+  landmarksError,
   selectedTurn,
 }: {
   analysis: Analysis
   series: Series
+  landmarks: Landmarks | undefined
+  landmarksError: string | null
   selectedTurn: number | null
 }) {
   const [cursorIndex, setCursorIndex] = useState<number | null>(null)
   const [wholeVideo, setWholeVideo] = useState(false)
+  const [playing, setPlaying] = useState(false)
+  const [seekRequest, setSeekRequest] = useState<SeekRequest | null>(null)
+  const [unreadable, setUnreadable] = useState(false)
   const bands = useMemo(() => turnBands(analysis.turns), [analysis.turns])
   const lowPoints = series.events
     .filter((e) => e.type === 'lowPoint')
@@ -52,32 +61,79 @@ function Charts({
     series.t[series.t.length - 1] ?? 1,
   ]
   // Par défaut, les tours occupent la largeur (la préparation peut durer plus que les tours).
-  const domainT = wholeVideo ? whole : focusDomain(series.t, bands, 0.5)
+  const focus = focusDomain(series.t, bands, 0.5)
+  const domainT = wholeVideo ? whole : focus
+  // La vidéo s'ouvre au début de la fenêtre des tours, sans fixer d'instant.
+  const startFrame = Math.max(0, nearestIndex(series.t, focus[0]))
+  const withVideo = landmarks !== undefined && !unreadable
+
+  const onCursor = (index: number | null, source: CursorSource) => {
+    // Pendant la lecture, la vidéo mène : un simple survol ferait clignoter le curseur.
+    if (source === 'hover' && playing) return
+    setCursorIndex(index)
+    if (withVideo && index !== null)
+      setSeekRequest((previous) => ({
+        frame: index,
+        seq: (previous?.seq ?? 0) + 1,
+      }))
+  }
+  const readout = (
+    <CursorReadout series={series} index={cursorIndex} withVideo={withVideo} />
+  )
   const common = {
     t: series.t,
     domainT,
     bands,
     lowPoints,
     cursorIndex,
-    onCursor: setCursorIndex,
+    onCursor,
     selectedTurn,
   }
   return (
     <Stack gap="4">
-      <Box position="sticky" top="0" bg="bg" zIndex="1" py="2">
-        <HStack justify="space-between" align="start" gap="4">
-          <CursorReadout series={series} index={cursorIndex} />
-          {bands.length > 0 && (
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => setWholeVideo(!wholeVideo)}
-            >
-              {wholeVideo ? 'Centrer sur les tours' : 'Toute la vidéo'}
-            </Button>
-          )}
-        </HStack>
+      {landmarksError && (
+        <Text color="fg.error" fontSize="sm">
+          Squelette indisponible : {landmarksError}
+        </Text>
+      )}
+      {/* Bloc collant : l'instant reste visible (vidéo et valeurs) pendant qu'on parcourt les courbes. */}
+      <Box
+        display={landmarks ? { base: 'contents', md: 'block' } : 'block'}
+        position={unreadable ? 'static' : 'sticky'}
+        top="0"
+        bg="bg"
+        zIndex="1"
+        py="2"
+        borderBottomWidth={unreadable ? '0' : '1px'}
+        borderColor="border"
+      >
+        {landmarks ? (
+          <VideoOverlay
+            src={videoUrl(analysis.id)}
+            landmarks={landmarks}
+            fileFps={analysis.video.fileFps}
+            events={series.events}
+            startFrame={startFrame}
+            seekRequest={seekRequest}
+            onFrame={setCursorIndex}
+            onPlayingChange={setPlaying}
+            readout={readout}
+            onUnreadable={() => setUnreadable(true)}
+          />
+        ) : (
+          readout
+        )}
       </Box>
+      {bands.length > 0 && (
+        <Button
+          size="xs"
+          variant="outline"
+          alignSelf="end"
+          onClick={() => setWholeVideo(!wholeVideo)}
+        >
+          {wholeVideo ? 'Centrer sur les tours' : 'Toute la vidéo'}
+        </Button>
+      )}
       <MetricChart
         {...common}
         title="Vitesse des mains"
@@ -137,6 +193,7 @@ export function AnalysisPage() {
   const analysis = useAnalysis(id)
   const done = analysis.data?.status === 'done'
   const series = useSeries(id, done)
+  const landmarks = useLandmarks(id, done)
   const [selectedTurn, setSelectedTurn] = useState<number | null>(null)
 
   if (analysis.isPending) return <Spinner />
@@ -190,15 +247,17 @@ export function AnalysisPage() {
       )}
       {done && (
         <Stack gap="2">
-          <Heading size="md">Courbes</Heading>
+          <Heading size="md">Vidéo et courbes</Heading>
           {series.isPending && <Spinner />}
           {series.isError && (
             <Text color="fg.error">{series.error.message}</Text>
           )}
           {series.data && (
-            <Charts
+            <VideoAndCharts
               analysis={data}
               series={series.data}
+              landmarks={landmarks.data}
+              landmarksError={landmarks.error?.message ?? null}
               selectedTurn={selectedTurn}
             />
           )}

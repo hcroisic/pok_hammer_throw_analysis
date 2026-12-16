@@ -17,7 +17,8 @@
   (variables d'environnement), `store.py` (SQLite, sans ORM), `uploads.py` (R7, 413/415),
   `worker.py` (tâche de fond, une analyse à la fois).
 - `tests/` en miroir de `src/hammer/` ; `tests/fixtures/reference/` en lecture seule.
-  `tests/synthetic_pose.py` et `tests/synthetic_mp4.py` sont partagés (`pythonpath = ["tests"]`).
+  `tests/synthetic_pose.py` et `tests/synthetic_mp4.py` sont partagés (`pythonpath = ["tests"]`) ;
+  `tests/synthetic_video.py` (T12) fabrique la WebM des tests Playwright du front.
 
 ## Conventions
 - Typage complet (mypy) ; numpy et scipy pour le calcul.

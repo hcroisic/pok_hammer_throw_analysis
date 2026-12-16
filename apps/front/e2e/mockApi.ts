@@ -4,9 +4,18 @@
  * ceux de `apps/api/src/hammer/api/main.py` (`_pending_body`, messages d'erreur).
  */
 import type { Page, Route } from '@playwright/test'
-import type { Analysis, AnalysisStatus, Series } from '../src/api/types'
+import type {
+  Analysis,
+  AnalysisStatus,
+  Landmarks,
+  Series,
+} from '../src/api/types'
 import { MOCK_API_URL } from './env'
 import { doneAnalysis, doneSeries } from './fixtures/reference-01'
+import {
+  landmarks as syntheticLandmarks,
+  syntheticVideoBytes,
+} from './syntheticVideo'
 
 export const ANALYSIS_ID = doneAnalysis.id
 
@@ -38,6 +47,8 @@ export function pending(
 
 export const done: Analysis = doneAnalysis
 export const series: Series = doneSeries
+/** Squelette synthétique (T12) : aucun athlète réel. */
+export const landmarks: Landmarks = syntheticLandmarks
 
 /** Analyse faite avant T11 : la vitesse max porte encore l'ancienne clé `handsSpeedMaxMs`. */
 export function legacy(): unknown {
@@ -60,10 +71,53 @@ export function sequence(...replies: MockReply[]): () => MockReply {
   return () => replies[Math.min(next++, replies.length - 1)]
 }
 
+/** Vidéo servie par l'API simulée : la vidéo synthétique, ou des octets illisibles. */
+export type MockVideo = 'synthetic' | 'unreadable'
+
 export interface MockHandlers {
   create?: () => MockReply
   analysis?: () => MockReply
   series?: () => MockReply
+  landmarks?: () => MockReply
+  video?: MockVideo
+}
+
+/**
+ * Vidéo avec `Range`, comme `FileResponse` côté API : le lecteur de Chromium demande
+ * `bytes=0-`, puis d'autres plages pour sauter dans la vidéo (T12).
+ */
+async function fulfilVideo(route: Route, kind: MockVideo): Promise<void> {
+  const bytes =
+    kind === 'synthetic'
+      ? syntheticVideoBytes()
+      : Buffer.from('pas une vraie vidéo, illisible')
+  const headers = {
+    'access-control-allow-origin': '*',
+    'accept-ranges': 'bytes',
+  }
+  const range = /^bytes=(\d+)-(\d*)$/.exec(
+    route.request().headers()['range'] ?? '',
+  )
+  if (!range)
+    return route.fulfill({
+      status: 200,
+      contentType: 'video/webm',
+      headers,
+      body: bytes,
+    })
+  const start = Number(range[1])
+  const end = range[2]
+    ? Math.min(Number(range[2]), bytes.length - 1)
+    : bytes.length - 1
+  return route.fulfill({
+    status: 206,
+    contentType: 'video/webm',
+    headers: {
+      ...headers,
+      'content-range': `bytes ${start}-${end}/${bytes.length}`,
+    },
+    body: bytes.subarray(start, end + 1),
+  })
 }
 
 async function fulfil(route: Route, reply: MockReply): Promise<void> {
@@ -92,15 +146,27 @@ export async function mockApi(
       return fulfil(route, handlers.create?.() ?? missing)
     if (/^\/analyses\/[^/]+\/series$/.test(path))
       return fulfil(route, handlers.series?.() ?? missing)
+    if (/^\/analyses\/[^/]+\/landmarks$/.test(path))
+      return fulfil(route, handlers.landmarks?.() ?? missing)
+    if (/^\/analyses\/[^/]+\/video$/.test(path) && handlers.video)
+      return fulfilVideo(route, handlers.video)
     if (/^\/analyses\/[^/]+$/.test(path))
       return fulfil(route, handlers.analysis?.() ?? missing)
-    return fulfil(route, missing) // liste, `/landmarks`, `/video` (T12)… : non simulés
+    return fulfil(route, missing) // liste, suppression (T13)… : non simulées
   })
 }
 
-/** Une vraie analyse terminée, séries comprises. */
-export async function mockDone(page: Page): Promise<void> {
-  await mockApi(page, { analysis: () => ok(done), series: () => ok(series) })
+/** Une analyse terminée : séries réelles de `reference-01`, squelette et vidéo synthétiques. */
+export async function mockDone(
+  page: Page,
+  video: MockVideo = 'synthetic',
+): Promise<void> {
+  await mockApi(page, {
+    analysis: () => ok(done),
+    series: () => ok(series),
+    landmarks: () => ok(landmarks),
+    video,
+  })
 }
 
 /** Faux fichier MP4 pour le formulaire : quelques octets, aucune vidéo réelle. */

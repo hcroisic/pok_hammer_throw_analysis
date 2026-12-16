@@ -28,5 +28,5 @@ test('flèches et Échap pilotent le curseur des trois courbes', async ({
   await expect(page.getByText(time ?? '?', { exact: true })).toBeVisible()
 
   await page.keyboard.press('Escape')
-  await expect(page.getByText(/Survolez une courbe/)).toBeVisible()
+  await expect(page.getByText(/pour choisir un instant/)).toBeVisible()
 })

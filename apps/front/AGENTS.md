@@ -34,5 +34,11 @@
     navigateur, si bien que `make check` n'en demande jamais ;
   - fixtures (`e2e/fixtures/`) : des nombres seulement, jamais de vidéo ni d'image, et typées
     par `src/api/types.ts` ;
-  - captures toujours avec `animations: 'disabled'` (PNG stables).
+  - captures toujours avec `animations: 'disabled'` (PNG stables) ;
+  - vidéo (T12) : `globalSetup` fabrique une WebM **synthétique** dans `e2e/.cache/` (ignoré par
+    git), avec OpenCV de l'API (`apps/api/tests/synthetic_video.py`) : `make e2e` demande donc
+    aussi `make setup`. Points synthétiques (`e2e/fixtures/syntheticLandmarks.ts`), chaque image
+    porte son numéro en code-barres (relu par `video.e2e.ts`). Jamais de vraie vidéo.
+- Vidéo et squelette (T12) : `src/lib/videoTime.ts` (temps du fichier ↔ image, par `fileFps`,
+  jamais `captureFps`), `src/lib/skeleton.ts`, `src/components/VideoOverlay.tsx`.
 - Lint : oxlint (pas ESLint) ; format : Prettier, sans point-virgule.

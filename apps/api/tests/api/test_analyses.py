@@ -285,8 +285,18 @@ def _app_with(settings: Settings) -> Any:
     ["0193f2c4-7b1e-7c3a-9d2e-5f8a1b2c3d4e", "pas-un-uuid", "..", "%2e%2e%2fhammer.db"],
 )
 def test_unknown_or_malformed_id_is_404(client: TestClient, analysis_id: str) -> None:
-    for suffix in ("", "/series", "/landmarks"):
+    for suffix in ("", "/series", "/landmarks", "/video"):
         assert client.get(f"/analyses/{analysis_id}{suffix}").status_code == 404
+
+
+@pytest.mark.parametrize("analysis_id", ["0193f2c4-7b1e-7c3a-9d2e-5f8a1b2c3d4e", "pas-un-uuid"])
+def test_unknown_video_is_404_from_the_route(client: TestClient, analysis_id: str) -> None:
+    """T12 : le 404 vient de la route `/video`, et non d'une route absente (« Not Found »).
+    (`..` et `%2e%2e…` sont normalisés avant le routage : aucun message propre à vérifier.)"""
+    response = client.get(f"/analyses/{analysis_id}/video")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Analyse introuvable"}
 
 
 def test_series_and_landmarks_are_409_before_done(
@@ -320,6 +330,91 @@ def test_series_and_landmarks_after_done(client: TestClient, mp4_video: Path) ->
     assert set(series.json()["interpolated"]) == {"handsSpeed", "radius", "rightFootHeight"}
     assert landmarks.status_code == 200
     assert landmarks.json()["captureFps"] == 240.0
+
+
+# --- GET /analyses/{id}/video (T12) : lecture avec `Range` --------------------------------------
+
+
+def test_video_is_served_whole_with_accept_ranges(client: TestClient, mp4_video: Path) -> None:
+    """§7.2 : 200 sans `Range`, tous les octets, et l'annonce que les plages sont acceptées."""
+    analysis_id = _post(client, mp4_video).json()["id"]
+
+    response = client.get(f"/analyses/{analysis_id}/video")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    assert response.headers["accept-ranges"] == "bytes"
+    assert response.content == mp4_video.read_bytes()
+
+
+def test_video_range_gives_206_with_content_range(client: TestClient, mp4_video: Path) -> None:
+    """§7.2 : le lecteur du navigateur demande des plages ; 206 et `Content-Range`."""
+    analysis_id = _post(client, mp4_video).json()["id"]
+    whole = mp4_video.read_bytes()
+
+    first = client.get(f"/analyses/{analysis_id}/video", headers={"Range": "bytes=0-99"})
+    rest = client.get(f"/analyses/{analysis_id}/video", headers={"Range": "bytes=100-"})
+
+    assert first.status_code == 206
+    assert first.headers["content-range"] == f"bytes 0-99/{len(whole)}"
+    assert first.content == whole[:100]
+    assert rest.status_code == 206
+    assert rest.headers["content-range"] == f"bytes 100-{len(whole) - 1}/{len(whole)}"
+    assert rest.content == whole[100:]
+
+
+def test_video_range_beyond_file_is_416(client: TestClient, mp4_video: Path) -> None:
+    """Plage hors du fichier : 416 (Starlette), précisé au cadrage §7.2 (T12)."""
+    analysis_id = _post(client, mp4_video).json()["id"]
+    size = mp4_video.stat().st_size
+
+    response = client.get(
+        f"/analyses/{analysis_id}/video", headers={"Range": f"bytes={size + 10}-"}
+    )
+
+    assert response.status_code == 416
+
+
+def test_mov_video_is_served_as_quicktime(client: TestClient, mp4_video: Path) -> None:
+    analysis_id = _post(
+        client, mp4_video, filename="LANCER.MOV", content_type="video/quicktime"
+    ).json()["id"]
+
+    response = client.get(f"/analyses/{analysis_id}/video")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/quicktime"
+
+
+def test_video_is_served_whatever_the_status(
+    make_client: ClientFactory, settings: Settings, mp4_video: Path
+) -> None:
+    """Vidéo servie dès l'envoi et après un échec : pas de 409, contrairement aux séries."""
+
+    def broken_loader(video: Path, capture_fps: float) -> LoadedPose:
+        raise RuntimeError("pose impossible")
+
+    client = make_client(broken_loader)
+    failed_id = _post(client, mp4_video).json()["id"]
+    store = AnalysisStore(settings.database_path)
+    queued_id = "0193f2c4-7b1e-7c3a-9d2e-5f8a1b2c3d4e"
+    (settings.data_dir / queued_id).mkdir(parents=True)
+    (settings.data_dir / queued_id / "video.mp4").write_bytes(mp4_video.read_bytes())
+    store.create(queued_id, f"{queued_id}/video.mp4", 240.0, 30.0, 40, "right", {})
+
+    assert client.get(f"/analyses/{failed_id}").json()["status"] == "failed"
+    assert client.get(f"/analyses/{failed_id}/video").status_code == 200
+    assert client.get(f"/analyses/{queued_id}/video").status_code == 200
+
+
+def test_missing_video_file_is_404(client: TestClient, settings: Settings, mp4_video: Path) -> None:
+    analysis_id = _post(client, mp4_video).json()["id"]
+    (settings.data_dir / analysis_id / "video.mp4").unlink()
+
+    response = client.get(f"/analyses/{analysis_id}/video")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Vidéo introuvable"}
 
 
 def test_list_is_most_recent_first_and_limited(client: TestClient, mp4_video: Path) -> None:

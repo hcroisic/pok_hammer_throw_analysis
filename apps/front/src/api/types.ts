@@ -102,3 +102,16 @@ export interface CreatedAnalysis {
   id: string
   status: AnalysisStatus
 }
+
+/** Point image normalisé `[x, y]` (0 à 1), comme dans `landmarks.json`. */
+export type ImagePoint = [number, number]
+
+/** `GET /analyses/{id}/landmarks` (T10, squelette de T12) : 33 points MediaPipe par image. */
+export interface Landmarks {
+  captureFps: number
+  imageSize: [number, number]
+  /** `null` : point non fiable (R2), jamais dessiné. */
+  points: (ImagePoint | null)[][]
+  /** R1, CA6 : point interpolé, image par image. */
+  interpolated: boolean[][]
+}

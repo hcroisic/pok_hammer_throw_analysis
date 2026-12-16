@@ -132,7 +132,7 @@ R7 est née du détecteur de trou du cours : le critère CA2 ne se rattachait à
 | CA3 | UC2 | R4 | une analyse au statut `processing` | le traitement se termine | la page passe à « Terminée » sans rechargement, en moins de 2 s, et le suivi s'arrête |
 | CA4 | UC3 | R1, R2 | une vidéo à 120 images/s où le poignet droit est masqué 6 images (trou de 58 ms, de la dernière image fiable avant à la première après) | l'analyse se termine | ces 6 images sont interpolées, hachurées sur la courbe et marquées `interpolated: true` |
 | CA5 | UC3 | R2, R3 | un masquage de 40 images (trou de 342 ms) | l'analyse se termine | la courbe est interrompue, aucune valeur n'est inventée et le tour concerné porte « faible confiance » |
-| CA6 | UC4 | R1 | une analyse terminée | je lis la vidéo | le squelette suit l'athlète avec au plus 1 image de décalage ; les points interpolés sont en orange |
+| CA6 | UC4 | R1 | une analyse terminée | je lis la vidéo | le squelette suit l'athlète avec au plus 1 image de décalage ; les points interpolés sont en orange, en tirets (segments) et creux (points), légendés « interpolé (estimé) » : jamais la couleur seule (T12) |
 | CA7 | UC5 | R6 | une analyse terminée | je la supprime | `GET /analyses/{id}` répond `404` et le fichier vidéo n'existe plus |
 | CA8 | UC3 | Exactitude | un poignet synthétique sur un cercle de 0,60 m à 2 tr/s, échantillonné à 120 images/s | on calcule sa vitesse | on obtient 7,54 m/s à ± 1 % |
 | CA9 | UC3 | Exactitude | un pied droit synthétique posé 40 ms avant le point bas des mains, à 240 images/s | on calcule l'avance du pied droit | on obtient 40 ms à ± 1 image, soit ± 4 ms |
@@ -309,11 +309,16 @@ Réponse de `GET /analyses/{id}`, avec des valeurs d'exemple :
 - Tant que l'analyse n'est pas `done`, `GET /analyses/{id}` renvoie `{id, status, progress, video, handedness, kpis: null, turns: [], quality: null, error}` ; une fois `done`, le contenu de `data/{id}/summary.json`. Un id qui n'est pas un UUID donne 404.
 - `progress` avance par étape : 0 en file, 0,05 pendant l'estimation de pose (plus de 95 % du temps), 0,9 puis 0,95 pendant les métriques et l'écriture, 1 à la fin.
 - Au redémarrage, une analyse `queued` ou `processing` passe en `failed` (« interrompue par un redémarrage du serveur »).
-- `GET /analyses/{id}/video` et `DELETE` arrivent avec les tâches 12 et 13. `DELETE` devra aussi effacer un éventuel `data/{id}/.partial/`, laissé par un arrêt brutal pendant l'écriture.
+- `DELETE` arrive avec la tâche 13. Il devra aussi effacer un éventuel `data/{id}/.partial/`, laissé par un arrêt brutal pendant l'écriture.
 - Taille : la limite exacte (300 Mo) s'applique à la copie de la vidéo. Le contrôle précoce sur `Content-Length` garde une marge de 64 Kio pour les autres champs du formulaire. Starlette reçoit tout le corps dans un fichier temporaire avant l'appel de la route : un envoi énorme occupe donc le disque temporaire avant le 413. C'est accepté pour un usage local.
 - File d'attente : une analyse envoyée attend son tour sans occuper de thread (`anyio.CapacityLimiter(1)`), dans l'ordre d'arrivée ; les routes de suivi restent disponibles pendant une analyse.
 
-Les types TypeScript du front (`Analysis`, `Kpis`, `Series`) se déduisent de ce JSON, comme `BoardData` au sprint 1 du cours Web.
+**Précisions de la vidéo (T12, 2026-12-16)** :
+
+- `GET /analyses/{id}/video` sert le fichier envoyé (`video/mp4` ou `video/quicktime`) quel que soit le statut : la vidéo existe dès l'envoi et reste après un échec, donc pas de 409.
+- `Range` est géré par `FileResponse` de Starlette : 206 avec `Content-Range`, et **416** pour une plage hors du fichier (absent du tableau ci-dessus). 404 si l'id est inconnu ou malformé, ou si le fichier manque (« Vidéo introuvable »).
+
+Les types TypeScript du front (`Analysis`, `Kpis`, `Series`, `Landmarks`) se déduisent de ce JSON, comme `BoardData` au sprint 1 du cours Web.
 
 ### 7.3 Modèle de données
 
@@ -357,7 +362,15 @@ Les séries vivent dans `data/{id}/landmarks.json` et `data/{id}/series.json`. U
   - Couleur de série : bleu de la palette de référence, validé ; les couleurs de statut sont réservées aux badges, toujours avec une icône et un libellé.
 - **Tableau par tour** : il sert aussi de vue tabulaire des courbes, et sélectionner un tour le met en évidence sur les courbes.
 - **Thème** : l'application est en thème clair ; les valeurs sombres des courbes sont prêtes (classe `.dark`).
-- **État local** : seuls l'image sous le curseur et le tour sélectionné sont locaux. L'image sous le curseur sera partagée avec la vidéo en S2.
+- **État local** : seuls l'image sous le curseur et le tour sélectionné sont locaux. L'image sous le curseur est partagée avec la vidéo depuis T12.
+
+**Réalisation T12 (2026-12-16)** : `VideoOverlay`, `useLandmarks`.
+- **Conversion** : numéro d'image = `round(mediaTime × fileFps)` (`requestVideoFrameCallback`) ; aller à l'image `i` = `currentTime = (i + 0,5) / fileFps`. Le temps d'analyse reste `i / captureFps` (R8) : on ne passe jamais par `currentTime`.
+- **Synchronisation** : le squelette (SVG, viewBox à la taille de l'image) dessine l'image réellement affichée. La lecture et les contrôles du lecteur fixent l'instant des courbes ; une courbe (souris, doigt, flèches) met la vidéo en pause et la cale sur l'image ; un survol pendant la lecture est ignoré.
+- **Mesure locale** : sur 20 images tirées au hasard, Chromium affiche exactement l'image d'OpenCV pour Hindelang et la vidéo du club du 7 déc. Pour `reference-01`, dont la cadence n'est pas constante (une image de 60 ms), l'écart est d'une image avant ce trou, ce qui tient CA6 sans marge. Plus robuste, et non fait : écrire l'horodatage de chaque image dans `landmarks.json`.
+- **Commandes** : « Image ◀ ▶ » et « Événement ◀ ▶ » (points bas, levers et poses du pied droit), étiquette « Pose du pied droit (T2) · dans 3 images » à moins de 50 ms réelles d'un événement.
+- **Téléphone** : seuls la vidéo, l'étiquette et les valeurs restent collées en haut (M6 de la relecture T11 : appui au doigt, l'instant reste quand le doigt se lève).
+- **Tests** : Playwright lit une vidéo synthétique (WebM fabriquée par OpenCV au lancement, jamais commitée), dont chaque image porte son numéro en code-barres ; les points sont synthétiques aussi.
 
 Comme au sprint 1 du cours Web, les données descendent de la page vers les composants par props. Le seul état local est l'instant de lecture de la vidéo (`useState`), partagé entre `VideoOverlay` et les courbes pour surligner l'image courante (S2).
 
@@ -440,7 +453,7 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 | 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 | à compléter | Fait (T11) : dépôt, suivi, tableau par tour, 3 courbes synchronisées ; rendu visuel à vérifier dans le navigateur |
 | 11b | Sprint 2 — Application | Outillage : captures Playwright, tests de bout en bout, agent `ui-reviewer` | 1 | à compléter | Fait (T11b) : `make e2e`, `make screenshots`, première relecture visuelle de T11 (constats dans la fiche T11b) |
 | 11c | Sprint 2 — Application | Corrections visuelles de T11 : les 7 constats « tout de suite » de la relecture `ui-reviewer` (H1 à H3, M1 à M4) | 1 | à compléter | Fait (T11c) : « Confiance » en 2e colonne et avance du pied droit en 3e, 1re colonne collante, courbes à l'échelle de l'écran (texte à 12 px sur téléphone), hachures d'au moins 6 px, `fg.error` à 8,37:1, consigne en cas d'échec, lien « Analyser un autre lancer » en bouton |
-| 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 |  | À faire |
+| 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 | à compléter | Fait (T12) : route `/video` (206), squelette synchronisé à 1 image près (CA6), points interpolés en tirets orange, instant partagé avec les courbes, pas à pas par image et par événement, M6 ; périmètre complet validé (environ 3 h prévues) |
 | 13 | Sprint 2 — Application | Suppression d'une analyse (S3) | 0,5 |  | À faire |
 | 14 | Clôture | Recette des 10 critères d'acceptance | 0,5 |  | À faire |
 | 15 | Clôture | Exposé : support, démo en direct et vidéo de secours | 1 |  | À faire |
