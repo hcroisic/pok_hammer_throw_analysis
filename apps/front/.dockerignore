@@ -17,3 +17,8 @@ coverage/
 .env
 .env.*
 !.env.example
+# Sorties de Playwright (T11b) : jetables, jamais dans l'image.
+screenshots/
+test-results/
+playwright-report/
+blob-report/

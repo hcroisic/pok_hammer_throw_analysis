@@ -380,7 +380,7 @@ Les tests de calcul sont écrits avant le code, la vidéo ne quitte jamais la ma
 | Bout en bout | Vraie vidéo de 2 s | Statut `done`, synthèse présente |
 | Cadence de capture | Ralenti à 240 images/s stocké à 30 images/s | Durées en secondes réelles (CA10) |
 
-Pendant le cadrage, trois calculs ont été vérifiés en Python : la spline (erreur de 10⁻¹⁶ sur le polynôme), la vitesse (0,04 %) et le X-factor de l'option C1 (30,0° sur 4 tours). Côté front, les critères Given/When/Then se vérifient dans le navigateur ; Vitest peut couvrir l'arrêt du suivi au statut `done`.
+Pendant le cadrage, trois calculs ont été vérifiés en Python : la spline (erreur de 10⁻¹⁶ sur le polynôme), la vitesse (0,04 %) et le X-factor de l'option C1 (30,0° sur 4 tours). Côté front, les critères Given/When/Then se vérifient dans le navigateur ; Vitest peut couvrir l'arrêt du suivi au statut `done`. Depuis T11b, Playwright (Chromium seul, API simulée) les rejoue en tests de bout en bout (`make e2e`) et produit des captures des pages (`make screenshots`), relues par l'agent `ui-reviewer` ; rien de cela n'entre dans `make check`, la CI n'ayant pas de navigateur.
 
 **Vie privée (partie 7.7 du cours)**
 
@@ -438,13 +438,14 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 | 9b | Sprint 1 — Hors estimation | T05b (inversions à 120 i/s), T06b, T07d (décision unique de tour, 4 relectures), T07e (R8 et R3 sur les appuis), T07f (vitesse et rayon), T07g (`hammer analyze`), T07h (ancrage H1) | 0 | à compléter | Fait ; c'est le dépassement du sprint 1 |
 | 10 | Sprint 2 — Application | API, tâche de fond, SQLite, cadence de capture, codes d'erreur (M1) | 2,5 | à compléter | Fait (T10) : `POST`, suivi, liste, séries et points ; vidéo et suppression avec les tâches 12 et 13 |
 | 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 | à compléter | Fait (T11) : dépôt, suivi, tableau par tour, 3 courbes synchronisées ; rendu visuel à vérifier dans le navigateur |
+| 11b | Sprint 2 — Application | Outillage : captures Playwright, tests de bout en bout, agent `ui-reviewer` | 1 | à compléter | Fait (T11b) : `make e2e`, `make screenshots`, première relecture visuelle de T11 (constats dans la fiche T11b) |
 | 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 |  | À faire |
 | 13 | Sprint 2 — Application | Suppression d'une analyse (S3) | 0,5 |  | À faire |
 | 14 | Clôture | Recette des 10 critères d'acceptance | 0,5 |  | À faire |
 | 15 | Clôture | Exposé : support, démo en direct et vidéo de secours | 1 |  | À faire |
 | 16 | Clôture | Rétrospective et README | 0,5 |  | À faire |
 
-Total : 2,5 h de démarrage, 8 h de pipeline, 7,5 h d'application et 2 h de clôture, soit 20 h.
+Total : 2,5 h de démarrage, 8 h de pipeline, 8,5 h d'application (dont 1 h d'outillage, ligne 11b, ajoutée au sprint 2) et 2 h de clôture, soit 21 h.
 
 **Point au 2026-12-15 (fin du sprint 1)** : le Jalon 1 est atteint (`uv run python -m hammer analyze lancer.mp4 --capture-fps 240` écrit `summary.json`, `series.json`, `landmarks.json` et `curves.png` dans `data/<id>/`). La colonne « Réel (h) » est **à compléter par l'étudiant** (les dates de commit ne donnent pas les heures). Le pipeline a largement dépassé ses 8 h : la ligne 9b regroupe les tickets nés des relectures et de la validation (T05b, T06b, T07d à T07h), non estimés. **Coupes proposées au sprint 2**, dans l'ordre prévu par le tableau des risques : S3 (suppression d'une analyse, tâche 13) d'abord, puis S2 (vidéo avec squelette, tâche 12) si le retard dépasse 2 h ; le MVP garde M1 (API) et M5 (tableau par tour et courbes). La validation (tâches 8 et 9) est faite et n'est pas coupée. Les réponses de l'entraîneuse (questions 1 à 11 du registre, priorité H1, H12, H14, H11) peuvent encore changer le découpage en tours, sans changer l'architecture.
 

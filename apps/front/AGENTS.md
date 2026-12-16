@@ -3,6 +3,11 @@
 ## Commandes (depuis la racine)
 
 - Un test : `make test-one F=apps/front/src/lib/format.test.ts`
+- Navigateur (T11b), hors de `make check` et de la CI :
+  - `make e2e-setup` : une fois, installe Chromium (seul navigateur utilisé) ;
+  - `make e2e` : tests de bout en bout ;
+  - `make screenshots` : captures PNG dans `screenshots/` (ignoré par git).
+- Un seul test Playwright : `cd apps/front && npx playwright test e2e/curseur.e2e.ts`.
 
 ## Conventions
 
@@ -19,4 +24,12 @@
   `src/index.css` (variables `--series-1`, `--viz-*`), statut jamais par la couleur seule.
 - Tests : Vitest, fichier `X.test.ts(x)` à côté du module. Composants rendus avec
   `renderHtml` (`src/test/render.tsx`, `react-dom/server`) : ni jsdom ni Testing Library.
+- Playwright (`e2e/`, `playwright.config.ts`) :
+  - Chromium seul, API simulée par `page.route` (`e2e/mockApi.ts`) : aucun test ne lance l'API ;
+  - fichiers `*.e2e.ts` (projet `e2e`) et `*.capture.ts` (projet `captures`) ;
+  - Vitest ne lit que `src/**/*.test.ts(x)` ; `tsc -b` type `e2e/` (`tsconfig.e2e.json`) sans
+    navigateur, si bien que `make check` n'en demande jamais ;
+  - fixtures (`e2e/fixtures/`) : des nombres seulement, jamais de vidéo ni d'image, et typées
+    par `src/api/types.ts` ;
+  - captures toujours avec `animations: 'disabled'` (PNG stables).
 - Lint : oxlint (pas ESLint) ; format : Prettier, sans point-virgule.

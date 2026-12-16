@@ -35,6 +35,12 @@ dist/
 coverage/
 *.tsbuildinfo
 
+# Playwright (T11b) : captures et rapports jetables
+apps/front/screenshots/
+apps/front/test-results/
+apps/front/playwright-report/
+apps/front/blob-report/
+
 # Éditeurs / OS
 .idea/
 .vscode/*

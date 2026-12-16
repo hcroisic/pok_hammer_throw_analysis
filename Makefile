@@ -3,10 +3,10 @@
 API   := apps/api
 FRONT := apps/front
 
-.PHONY: help setup dev dev-api dev-front up down test test-api test-front test-one lint format typecheck check
+.PHONY: help setup dev dev-api dev-front up down test test-api test-front test-one lint format typecheck check e2e-setup e2e screenshots
 
 help: ## liste les commandes
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## / : /'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## / : /'
 
 setup: ## installe les dépendances (API et front)
 	cd $(API) && uv sync
@@ -56,3 +56,15 @@ typecheck: ## vérifie les types (mypy, tsc)
 	cd $(FRONT) && npm run typecheck --silent
 
 check: lint typecheck test ## tout ce que la CI vérifie : doit passer avant de dire « terminé »
+
+# Navigateur (T11b) : hors de `check`, la CI n'a pas de navigateur. Chromium seul, en version
+# « headless shell » (la seule que Playwright utilise sans fenêtre), dans ~/.cache/ms-playwright.
+e2e-setup: ## installe Chromium pour Playwright (une fois ; hors CI)
+	cd $(FRONT) && npx playwright install --only-shell chromium
+
+e2e: ## tests de bout en bout dans Chromium (API simulée) ; avant de clore un ticket front
+	cd $(FRONT) && npx playwright test --project=e2e
+
+screenshots: ## captures PNG des pages dans apps/front/screenshots/ (lues par ui-reviewer)
+	rm -rf $(FRONT)/screenshots
+	cd $(FRONT) && npx playwright test --project=captures
