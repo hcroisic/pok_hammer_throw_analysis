@@ -138,6 +138,26 @@ R7 est née du détecteur de trou du cours : le critère CA2 ne se rattachait à
 | CA9 | UC3 | Exactitude | un pied droit synthétique posé 40 ms avant le point bas des mains, à 240 images/s | on calcule l'avance du pied droit | on obtient 40 ms à ± 1 image, soit ± 4 ms |
 | CA10 | UC1 | R8 | un ralenti à 240 images/s exporté à 30 images/s | je le dépose en déclarant 240 images/s | les durées de tour sont en secondes réelles, de l'ordre de 0,5 s et non de 4 s |
 
+**Recette (T14, 2026-12-16)** : chaque critère est couvert par des tests automatiques qui
+passent dans `make check` (pytest, Vitest) ou dans `make e2e` (Playwright, API simulée).
+
+| CA | Statut | Preuve |
+| --- | --- | --- |
+| CA1 | ✅ | `test_analyses.py::test_ca1_post_returns_202_with_id_and_location_then_done` ; Playwright `parcours.e2e.ts` ; `StatusBanner.test.tsx` (« En file ») |
+| CA2 | ✅ | `test_analyses.py::test_ca2_text_file_is_415_and_creates_nothing` ; `client.test.ts` (message 415 rendu tel quel) |
+| CA3 | ✅ | `hooks.test.ts` (suivi arrêté à `done`/`failed`, R4) ; Playwright `parcours.e2e.ts` |
+| CA4 | ✅ | `test_interpolation.py::test_interpolate_short_gaps_recovers_circle_ca4` ; `test_analyze.py::test_r1_interpolated_wrist_frames_are_marked_in_series` ; hachures : `chart.test.ts` |
+| CA5 | ✅ | `test_interpolation.py::test_interpolate_short_gaps_leaves_long_gap_nan_and_isolates_segments` ; `test_events.py::test_detect_turns_ca5_342ms_mask_anywhere_in_turn_flags_low_confidence` ; `test_analyze.py::test_r3_low_confidence_propagates_to_turn_and_quality` ; courbe interrompue : `chart.test.ts` (`pathSegments`) |
+| CA6 | ✅ sans marge | Playwright `video.e2e.ts` (CA6 : 40 images en lecture, écart ≤ 1 ; vidéo synthétique) ; `VideoOverlay.test.tsx`, `skeleton.test.ts`. Sur les vraies vidéos, dans Chromium : image exacte pour Hindelang et la vidéo du club, une image d'écart sur `reference-01` (cadence variable), voir `.scratch/T12-video-squelette.md` |
+| CA7 | ✂️ coupé | Suppression (S3, tâche 13) non implémentée : critère non tenu, annoncé |
+| CA8 | ✅ | `test_metrics.py::test_ca8_hand_speed_on_060m_circle_at_2_turns_per_s_120fps` |
+| CA9 | ✅ | `test_events.py::test_detect_turns_nominal_three_turns_and_end_to_end_ca9` |
+| CA10 | ✅ | `test_analyses.py::test_ca10_capture_fps_prevails_over_file_fps` |
+
+Essai manuel de bout en bout (2026-12-16) : `make dev`, dépôt de `data/videos/reference-01.mp4`
+déclaré à 240 i/s. File puis traitement en 80 s environ, tableau des 3 tours, courbes
+synchronisées et vidéo avec le squelette : **parcours complet validé**.
+
 CA8 et CA9 ne sont ni des règles ni des scénarios d'usage : ce sont des exigences non fonctionnelles habillées d'un scénario pour être testables.
 
 ## 5. Pipeline d'analyse
@@ -439,27 +459,31 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 
 | # | Bloc | Tâche | Estimé (h) | Réel (h) | Statut |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Sprint 0 — Démarrage | Dépôt, squelettes API et front, Docker Compose, `AGENTS.md` | 0,5 |  | Fait |
-| 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 | à compléter | Fait : 2 lancers à Luminy le 7 déc., 240 i/s, **dans l'axe, caméra au ras du sol** (et non de côté) ; plus Hindelang (240 i/s, en ligne) |
-| 3 | Sprint 0 — Démarrage | Spike MediaPipe : part d'images visibles à travers le filet, pieds compris, temps de traitement, inversions ; go/no-go | 1 |  | Fait : go conditionnel (poignets sous le seuil de 70 % : au tournage, au moins un poignet visible sur ≥ 80 % des images à ± 0,1 s des points bas ; filet et niveau de caméra à vérifier aussi) |
-| 4 | Sprint 1 — Pipeline | Pose 3D et détection des occlusions (M2) | 2 |  | Fait |
-| 5 | Sprint 1 — Pipeline | Correction des inversions gauche/droite (S1) | 1 |  | Fait pour les échanges brutaux ; miroir face/dos reporté à la tâche 7 (rôle des pieds) |
-| 6 | Sprint 1 — Pipeline | Interpolation par spline et marquage (M3) | 1 |  | Fait |
-| 7 | Sprint 1 — Pipeline | Poses et levers du pied droit, points bas, métriques par tour (M4) | 2,5 | à compléter | Fait (T07a à T07h, Jalon 1 `hammer analyze`) ; en attente de l'entraîneuse : levers (+3 à +9 images, H7), sens de rotation (H2), H1, H11, H12, H14 |
-| 8 | Sprint 1 — Pipeline | Repérage manuel des appuis sur une vidéo, image par image | 0,5 | à compléter | Fait (T08 : Hindelang, 2 passages ; puis validation et reference-01 en T09) |
-| 9 | Sprint 1 — Pipeline | Validation : masquage artificiel, écart au repérage manuel, seuils finaux | 1 | à compléter | Fait (T09, décisions du 2026-12-11 : seuils gelés, interpolation option (c)) ; levers non tenus (H7) |
-| 9b | Sprint 1 — Hors estimation | T05b (inversions à 120 i/s), T06b, T07d (décision unique de tour, 4 relectures), T07e (R8 et R3 sur les appuis), T07f (vitesse et rayon), T07g (`hammer analyze`), T07h (ancrage H1) | 0 | à compléter | Fait ; c'est le dépassement du sprint 1 |
-| 10 | Sprint 2 — Application | API, tâche de fond, SQLite, cadence de capture, codes d'erreur (M1) | 2,5 | à compléter | Fait (T10) : `POST`, suivi, liste, séries et points ; vidéo et suppression avec les tâches 12 et 13 |
-| 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 | à compléter | Fait (T11) : dépôt, suivi, tableau par tour, 3 courbes synchronisées ; rendu visuel à vérifier dans le navigateur |
-| 11b | Sprint 2 — Application | Outillage : captures Playwright, tests de bout en bout, agent `ui-reviewer` | 1 | à compléter | Fait (T11b) : `make e2e`, `make screenshots`, première relecture visuelle de T11 (constats dans la fiche T11b) |
-| 11c | Sprint 2 — Application | Corrections visuelles de T11 : les 7 constats « tout de suite » de la relecture `ui-reviewer` (H1 à H3, M1 à M4) | 1 | à compléter | Fait (T11c) : « Confiance » en 2e colonne et avance du pied droit en 3e, 1re colonne collante, courbes à l'échelle de l'écran (texte à 12 px sur téléphone), hachures d'au moins 6 px, `fg.error` à 8,37:1, consigne en cas d'échec, lien « Analyser un autre lancer » en bouton |
-| 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 | à compléter | Fait (T12) : route `/video` (206), squelette synchronisé à 1 image près (CA6), points interpolés en tirets orange, instant partagé avec les courbes, pas à pas par image et par événement, M6 ; périmètre complet validé (environ 3 h prévues) |
-| 13 | Sprint 2 — Application | Suppression d'une analyse (S3) | 0,5 |  | À faire |
-| 14 | Clôture | Recette des 10 critères d'acceptance | 0,5 |  | À faire |
-| 15 | Clôture | Exposé : support, démo en direct et vidéo de secours | 1 |  | À faire |
-| 16 | Clôture | Rétrospective et README | 0,5 |  | À faire |
+| 1 | Sprint 0 — Démarrage | Dépôt, squelettes API et front, Docker Compose, `AGENTS.md` | 0,5 | 0,5 | Fait |
+| 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 | 1 | Fait : 2 lancers à Luminy le 7 déc., 240 i/s, **dans l'axe, caméra au ras du sol** (et non de côté) ; plus Hindelang (240 i/s, en ligne) |
+| 3 | Sprint 0 — Démarrage | Spike MediaPipe : part d'images visibles à travers le filet, pieds compris, temps de traitement, inversions ; go/no-go | 1 | 1 | Fait : go conditionnel (poignets sous le seuil de 70 % : au tournage, au moins un poignet visible sur ≥ 80 % des images à ± 0,1 s des points bas ; filet et niveau de caméra à vérifier aussi) |
+| 4 | Sprint 1 — Pipeline | Pose 3D et détection des occlusions (M2) | 2 | 2 | Fait |
+| 5 | Sprint 1 — Pipeline | Correction des inversions gauche/droite (S1) | 1 | 2 | Fait pour les échanges brutaux ; miroir face/dos reporté à la tâche 7 (rôle des pieds) |
+| 6 | Sprint 1 — Pipeline | Interpolation par spline et marquage (M3) | 1 | 1,5 | Fait |
+| 7 | Sprint 1 — Pipeline | Poses et levers du pied droit, points bas, métriques par tour (M4) | 2,5 | 4 | Fait (T07a à T07h, Jalon 1 `hammer analyze`) ; en attente de l'entraîneuse : levers (+3 à +9 images, H7), sens de rotation (H2), H1, H11, H12, H14 |
+| 8 | Sprint 1 — Pipeline | Repérage manuel des appuis sur une vidéo, image par image | 0,5 | 0,5 | Fait (T08 : Hindelang, 2 passages ; puis validation et reference-01 en T09) |
+| 9 | Sprint 1 — Pipeline | Validation : masquage artificiel, écart au repérage manuel, seuils finaux | 1 | 1,5 | Fait (T09, décisions du 2026-12-11 : seuils gelés, interpolation option (c)) ; levers non tenus (H7) |
+| 9b | Sprint 1 — Hors estimation | T05b (inversions à 120 i/s), T06b, T07d (décision unique de tour, 4 relectures), T07e (R8 et R3 sur les appuis), T07f (vitesse et rayon), T07g (`hammer analyze`), T07h (ancrage H1) | 0 | inclus (lignes 5 à 7) | Fait ; c'est le dépassement du sprint 1 |
+| 10 | Sprint 2 — Application | API, tâche de fond, SQLite, cadence de capture, codes d'erreur (M1) | 2,5 | 0,5 | Fait (T10) : `POST`, suivi, liste, séries et points ; vidéo et suppression avec les tâches 12 et 13 |
+| 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 | 1 | Fait (T11) : dépôt, suivi, tableau par tour, 3 courbes synchronisées ; rendu visuel à vérifier dans le navigateur |
+| 11b | Sprint 2 — Application | Outillage : captures Playwright, tests de bout en bout, agent `ui-reviewer` | 1 | 1,5 | Fait (T11b) : `make e2e`, `make screenshots`, première relecture visuelle de T11 (constats dans la fiche T11b) |
+| 11c | Sprint 2 — Application | Corrections visuelles de T11 : les 7 constats « tout de suite » de la relecture `ui-reviewer` (H1 à H3, M1 à M4) | 1 | 1,5 | Fait (T11c) : « Confiance » en 2e colonne et avance du pied droit en 3e, 1re colonne collante, courbes à l'échelle de l'écran (texte à 12 px sur téléphone), hachures d'au moins 6 px, `fg.error` à 8,37:1, consigne en cas d'échec, lien « Analyser un autre lancer » en bouton |
+| 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 | 3,5 | Fait (T12) : route `/video` (206), squelette synchronisé à 1 image près (CA6), points interpolés en tirets orange, instant partagé avec les courbes, pas à pas par image et par événement, M6 ; périmètre complet validé (environ 3 h prévues) |
+| 13 | Sprint 2 — Application | Suppression d'une analyse (S3) | 0,5 | 0 | Coupée (Should) le 2026-12-16 pour préparer l'exposé : CA7 non tenu, `DELETE` absent |
+| 14 | Clôture | Recette des 10 critères d'acceptance | 0,5 | 0,5 | Fait sur les tests (§4, recette T14) : 9 critères tenus, CA6 sans marge sur `reference-01`, CA7 coupé ; essai manuel `make dev` sur `reference-01` validé le 2026-12-16 |
+| 15 | Clôture | Exposé : support, démo en direct et vidéo de secours | 1 | en cours | En cours |
+| 16 | Clôture | Rétrospective et README | 0,5 | 0,5 | Fait : `README.md` (démarrer, CLI de secours, limites, rétrospective) |
 
 Total : 2,5 h de démarrage, 8 h de pipeline, 9,5 h d'application (dont 2 h ajoutées au sprint 2 : l'outillage, ligne 11b, et les corrections visuelles, ligne 11c) et 2 h de clôture, soit 22 h.
+
+Réel estimé : 23 h hors exposé (tâche 15, en cours), soit 2,5 h de démarrage, 11,5 h de
+pipeline (lignes 4 à 9, sous-tâches comprises), 8 h d'application et 1 h de clôture. Prévu : 22 h, soit 21,5 h sans la tâche 13 (coupée).
+*Heures réelles estimées d'après les créneaux de commits (`git log`), arrondies à la demi-heure.*
 
 **Point au 2026-12-15 (fin du sprint 1)** : le Jalon 1 est atteint (`uv run python -m hammer analyze lancer.mp4 --capture-fps 240` écrit `summary.json`, `series.json`, `landmarks.json` et `curves.png` dans `data/<id>/`). La colonne « Réel (h) » est **à compléter par l'étudiant** (les dates de commit ne donnent pas les heures). Le pipeline a largement dépassé ses 8 h : la ligne 9b regroupe les tickets nés des relectures et de la validation (T05b, T06b, T07d à T07h), non estimés. **Coupes proposées au sprint 2**, dans l'ordre prévu par le tableau des risques : S3 (suppression d'une analyse, tâche 13) d'abord, puis S2 (vidéo avec squelette, tâche 12) si le retard dépasse 2 h ; le MVP garde M1 (API) et M5 (tableau par tour et courbes). La validation (tâches 8 et 9) est faite et n'est pas coupée. Les réponses de l'entraîneuse (questions 1 à 11 du registre, priorité H1, H12, H14, H11) peuvent encore changer le découpage en tours, sans changer l'architecture.
 
