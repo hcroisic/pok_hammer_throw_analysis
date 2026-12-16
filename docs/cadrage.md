@@ -132,11 +132,31 @@ R7 est née du détecteur de trou du cours : le critère CA2 ne se rattachait à
 | CA3 | UC2 | R4 | une analyse au statut `processing` | le traitement se termine | la page passe à « Terminée » sans rechargement, en moins de 2 s, et le suivi s'arrête |
 | CA4 | UC3 | R1, R2 | une vidéo à 120 images/s où le poignet droit est masqué 6 images (trou de 58 ms, de la dernière image fiable avant à la première après) | l'analyse se termine | ces 6 images sont interpolées, hachurées sur la courbe et marquées `interpolated: true` |
 | CA5 | UC3 | R2, R3 | un masquage de 40 images (trou de 342 ms) | l'analyse se termine | la courbe est interrompue, aucune valeur n'est inventée et le tour concerné porte « faible confiance » |
-| CA6 | UC4 | R1 | une analyse terminée | je lis la vidéo | le squelette suit l'athlète avec au plus 1 image de décalage ; les points interpolés sont en orange |
+| CA6 | UC4 | R1 | une analyse terminée | je lis la vidéo | le squelette suit l'athlète avec au plus 1 image de décalage ; les points interpolés sont en orange, en tirets (segments) et creux (points), légendés « interpolé (estimé) » : jamais la couleur seule (T12) |
 | CA7 | UC5 | R6 | une analyse terminée | je la supprime | `GET /analyses/{id}` répond `404` et le fichier vidéo n'existe plus |
 | CA8 | UC3 | Exactitude | un poignet synthétique sur un cercle de 0,60 m à 2 tr/s, échantillonné à 120 images/s | on calcule sa vitesse | on obtient 7,54 m/s à ± 1 % |
 | CA9 | UC3 | Exactitude | un pied droit synthétique posé 40 ms avant le point bas des mains, à 240 images/s | on calcule l'avance du pied droit | on obtient 40 ms à ± 1 image, soit ± 4 ms |
 | CA10 | UC1 | R8 | un ralenti à 240 images/s exporté à 30 images/s | je le dépose en déclarant 240 images/s | les durées de tour sont en secondes réelles, de l'ordre de 0,5 s et non de 4 s |
+
+**Recette (T14, 2026-12-16)** : chaque critère est couvert par des tests automatiques qui
+passent dans `make check` (pytest, Vitest) ou dans `make e2e` (Playwright, API simulée).
+
+| CA | Statut | Preuve |
+| --- | --- | --- |
+| CA1 | ✅ | `test_analyses.py::test_ca1_post_returns_202_with_id_and_location_then_done` ; Playwright `parcours.e2e.ts` ; `StatusBanner.test.tsx` (« En file ») |
+| CA2 | ✅ | `test_analyses.py::test_ca2_text_file_is_415_and_creates_nothing` ; `client.test.ts` (message 415 rendu tel quel) |
+| CA3 | ✅ | `hooks.test.ts` (suivi arrêté à `done`/`failed`, R4) ; Playwright `parcours.e2e.ts` |
+| CA4 | ✅ | `test_interpolation.py::test_interpolate_short_gaps_recovers_circle_ca4` ; `test_analyze.py::test_r1_interpolated_wrist_frames_are_marked_in_series` ; hachures : `chart.test.ts` |
+| CA5 | ✅ | `test_interpolation.py::test_interpolate_short_gaps_leaves_long_gap_nan_and_isolates_segments` ; `test_events.py::test_detect_turns_ca5_342ms_mask_anywhere_in_turn_flags_low_confidence` ; `test_analyze.py::test_r3_low_confidence_propagates_to_turn_and_quality` ; courbe interrompue : `chart.test.ts` (`pathSegments`) |
+| CA6 | ✅ sans marge | Playwright `video.e2e.ts` (CA6 : 40 images en lecture, écart ≤ 1 ; vidéo synthétique) ; `VideoOverlay.test.tsx`, `skeleton.test.ts`. Sur les vraies vidéos, dans Chromium : image exacte pour Hindelang et la vidéo du club, une image d'écart sur `reference-01` (cadence variable), voir `.scratch/T12-video-squelette.md` |
+| CA7 | ✂️ coupé | Suppression (S3, tâche 13) non implémentée : critère non tenu, annoncé |
+| CA8 | ✅ | `test_metrics.py::test_ca8_hand_speed_on_060m_circle_at_2_turns_per_s_120fps` |
+| CA9 | ✅ | `test_events.py::test_detect_turns_nominal_three_turns_and_end_to_end_ca9` |
+| CA10 | ✅ | `test_analyses.py::test_ca10_capture_fps_prevails_over_file_fps` |
+
+Essai manuel de bout en bout (2026-12-16) : `make dev`, dépôt de `data/videos/reference-01.mp4`
+déclaré à 240 i/s. File puis traitement en 80 s environ, tableau des 3 tours, courbes
+synchronisées et vidéo avec le squelette : **parcours complet validé**.
 
 CA8 et CA9 ne sont ni des règles ni des scénarios d'usage : ce sont des exigences non fonctionnelles habillées d'un scénario pour être testables.
 
@@ -286,7 +306,7 @@ Réponse de `GET /analyses/{id}`, avec des valeurs d'exemple :
     "turnDurationsS": [0.62, 0.55, 0.51, 0.48],
     "rightFootLeadMs": [96, 88, 71, 54],
     "doubleSupportS": [0.33, 0.27, 0.25, 0.25],
-    "handsSpeedMaxMs": [6.1, 7.2, 8.0, 8.6],
+    "handsSpeedMaxMps": [6.1, 7.2, 8.0, 8.6],
     "radiusLossMaxCm": [3, 4, 7, 9]
   },
   "quality": { "reliableRatio": 0.93, "interpolatedRatio": 0.05, "longestGapMs": 83, "timingPrecisionMs": 4, "confidence": "high" },
@@ -296,12 +316,29 @@ Réponse de `GET /analyses/{id}`, avec des valeurs d'exemple :
 
 **Précisions du Jalon 1 (T07g, 2026-12-15)**, reprises par `hammer analyze` dans `summary.json` :
 
-- `handsSpeedMaxMs` vaut des **m/s** malgré son nom (à renommer `handsSpeedMaxMps` au sprint 2, avec le front) ; `rightFootLeadMs` en ms, `radiusLossMaxCm` en cm ; une valeur non mesurable vaut `null`, jamais 0.
+- `handsSpeedMaxMps` en **m/s** (renommé de `handsSpeedMaxMs` en T11 ; les analyses plus anciennes gardent l'ancienne clé, et le front affiche alors « — ») ; `rightFootLeadMs` en ms, `radiusLossMaxCm` en cm ; une valeur non mesurable vaut `null`, jamais 0.
 - `quality` porte sur les **images des tours fermés** (du 1er point bas d'ouverture au dernier de clôture ; toute la vidéo s'il n'y en a aucun) : `reliableRatio` = part des images où la vitesse vient des **deux poignets non interpolés** ; `interpolatedRatio` = part des images où au moins un point utile (épaules, poignets, jambes, pieds) est interpolé ; `longestGapMs` = plus longue suite d'images où un poignet manque ; `timingPrecisionMs` = 1 image (R9) ; `imprecise` = cadence < 120 i/s (R9).
 - **R3 composite** : un tour est « faible confiance » dès qu'une de ses métriques l'est (durée, appui, Δ, vitesse, rayon) ou que son pied levé contredit la latéralité (H1, T07h) ; `lowConfidenceReasons` dit lesquelles. La confiance globale est `low` si un tour l'est, s'il n'y a aucun tour, ou en cas d'inversion gauche/droite globale. Sur les vidéos du sprint 1, tout est `low` à cause de la vitesse et du rayon (`speed`, `radius`), faute d'images où les deux poignets sont fiables (`reliableRatio` 0,11 à 0,22, H13) : à revoir avec l'entraîneuse (question 8).
 - `series.json` : `interpolated` est un masque **par courbe** (`handsSpeed` : poignets ; `radius` : poignets et épaules ; `rightFootHeight` : talons et pointes), R1.
 
-Les types TypeScript du front (`Analysis`, `Kpis`, `Series`) se déduisent de ce JSON, comme `BoardData` au sprint 1 du cours Web.
+**Précisions de l'API (T10, 2026-12-15)** :
+
+- Une entrée invalide donne **400** (et non le 422 par défaut de FastAPI), avec `{"detail": [{field, message}]}` ; les autres erreurs ont `{"detail": "<message>"}`.
+- **413** aussi pour une vidéo de plus de 30 s **réelles** (images / `captureFps`, R7 et R8) ; **415** si le fichier n'est pas un conteneur MP4 ou MOV (en-tête vérifié, pas seulement l'extension) ou si OpenCV ne décode pas sa première image.
+- `captureFps` : nombre > 0 et ≤ 1000. `handedness=left` est refusé (400) tant que le pipeline ne traite pas les gauchers.
+- Tant que l'analyse n'est pas `done`, `GET /analyses/{id}` renvoie `{id, status, progress, video, handedness, kpis: null, turns: [], quality: null, error}` ; une fois `done`, le contenu de `data/{id}/summary.json`. Un id qui n'est pas un UUID donne 404.
+- `progress` avance par étape : 0 en file, 0,05 pendant l'estimation de pose (plus de 95 % du temps), 0,9 puis 0,95 pendant les métriques et l'écriture, 1 à la fin.
+- Au redémarrage, une analyse `queued` ou `processing` passe en `failed` (« interrompue par un redémarrage du serveur »).
+- `DELETE` arrive avec la tâche 13. Il devra aussi effacer un éventuel `data/{id}/.partial/`, laissé par un arrêt brutal pendant l'écriture.
+- Taille : la limite exacte (300 Mo) s'applique à la copie de la vidéo. Le contrôle précoce sur `Content-Length` garde une marge de 64 Kio pour les autres champs du formulaire. Starlette reçoit tout le corps dans un fichier temporaire avant l'appel de la route : un envoi énorme occupe donc le disque temporaire avant le 413. C'est accepté pour un usage local.
+- File d'attente : une analyse envoyée attend son tour sans occuper de thread (`anyio.CapacityLimiter(1)`), dans l'ordre d'arrivée ; les routes de suivi restent disponibles pendant une analyse.
+
+**Précisions de la vidéo (T12, 2026-12-16)** :
+
+- `GET /analyses/{id}/video` sert le fichier envoyé (`video/mp4` ou `video/quicktime`) quel que soit le statut : la vidéo existe dès l'envoi et reste après un échec, donc pas de 409.
+- `Range` est géré par `FileResponse` de Starlette : 206 avec `Content-Range`, et **416** pour une plage hors du fichier (absent du tableau ci-dessus). 404 si l'id est inconnu ou malformé, ou si le fichier manque (« Vidéo introuvable »).
+
+Les types TypeScript du front (`Analysis`, `Kpis`, `Series`, `Landmarks`) se déduisent de ce JSON, comme `BoardData` au sprint 1 du cours Web.
 
 ### 7.3 Modèle de données
 
@@ -309,6 +346,7 @@ Les types TypeScript du front (`Analysis`, `Kpis`, `Series`) se déduisent de ce
 ANALYSES {
   id           TEXT      PK      -- UUID v7, généré par l'API
   status       TEXT              -- queued | processing | done | failed
+  progress     REAL              -- 0 à 1, par étape (ajout T10, pour `progress` du contrat)
   created_at   DATETIME  INDEX   -- liste triée par date
   started_at   DATETIME
   finished_at  DATETIME
@@ -331,9 +369,28 @@ Les séries vivent dans `data/{id}/landmarks.json` et `data/{id}/series.json`. U
 | Route | Page | Composants | Données (TanStack Query) |
 | --- | --- | --- | --- |
 | `/` | Déposer | `UploadForm` : fichier, cadence de capture, main forte | `useCreateAnalysis` : `useMutation` sur `POST /analyses`, puis navigation vers `/analyses/:id` |
-| `/analyses/:id` | Analyse | `StatusBanner`, `TurnTable`, `MetricChart` × 3, `VideoOverlay` | `useAnalysis` : `useQuery` interrogé chaque seconde tant que le statut n'est pas final ; `useSeries` et `useLandmarks` une fois `done` |
+| `/analyses/:id` | Analyse | `StatusBanner`, `QualitySummary`, `TurnTable`, `CursorReadout`, `MetricChart` × 3, `VideoOverlay` (S2) | `useAnalysis` : `useQuery` interrogé chaque seconde tant que le statut n'est pas final ; `useSeries` et `useLandmarks` une fois `done` |
 | `/analyses` | Historique (Could) | `AnalysisList` | `useAnalyses` ; suppression par `useMutation`, puis invalidation de la liste |
 | `*` | Introuvable | — | — |
+
+**Réalisation T11 (2026-12-15)** :
+- **Courbes** : SVG écrit à la main, sans bibliothèque de graphiques. Les fonctions de géométrie sont pures et testées dans `lib/chart.ts`.
+  - Une valeur absente coupe la courbe (R2), les images interpolées sont hachurées (R1).
+  - Les points bas sont en pointillés, les levers et poses du pied droit en marqueurs ; une bande par tour.
+  - Les trois courbes partagent l'axe des temps et le curseur (souris ou flèches du clavier), avec une seule lecture des trois valeurs.
+  - La fenêtre est centrée par défaut sur les tours, avec un bouton « toute la vidéo ».
+  - Couleur de série : bleu de la palette de référence, validé ; les couleurs de statut sont réservées aux badges, toujours avec une icône et un libellé.
+- **Tableau par tour** : il sert aussi de vue tabulaire des courbes, et sélectionner un tour le met en évidence sur les courbes.
+- **Thème** : l'application est en thème clair ; les valeurs sombres des courbes sont prêtes (classe `.dark`).
+- **État local** : seuls l'image sous le curseur et le tour sélectionné sont locaux. L'image sous le curseur est partagée avec la vidéo depuis T12.
+
+**Réalisation T12 (2026-12-16)** : `VideoOverlay`, `useLandmarks`.
+- **Conversion** : numéro d'image = `round(mediaTime × fileFps)` (`requestVideoFrameCallback`) ; aller à l'image `i` = `currentTime = (i + 0,5) / fileFps`. Le temps d'analyse reste `i / captureFps` (R8) : on ne passe jamais par `currentTime`.
+- **Synchronisation** : le squelette (SVG, viewBox à la taille de l'image) dessine l'image réellement affichée. La lecture et les contrôles du lecteur fixent l'instant des courbes ; une courbe (souris, doigt, flèches) met la vidéo en pause et la cale sur l'image ; un survol pendant la lecture est ignoré.
+- **Mesure locale** : sur 20 images tirées au hasard, Chromium affiche exactement l'image d'OpenCV pour Hindelang et la vidéo du club du 7 déc. Pour `reference-01`, dont la cadence n'est pas constante (une image de 60 ms), l'écart est d'une image avant ce trou, ce qui tient CA6 sans marge. Plus robuste, et non fait : écrire l'horodatage de chaque image dans `landmarks.json`.
+- **Commandes** : « Image ◀ ▶ » et « Événement ◀ ▶ » (points bas, levers et poses du pied droit), étiquette « Pose du pied droit (T2) · dans 3 images » à moins de 50 ms réelles d'un événement.
+- **Téléphone** : seuls la vidéo, l'étiquette et les valeurs restent collées en haut (M6 de la relecture T11 : appui au doigt, l'instant reste quand le doigt se lève).
+- **Tests** : Playwright lit une vidéo synthétique (WebM fabriquée par OpenCV au lancement, jamais commitée), dont chaque image porte son numéro en code-barres ; les points sont synthétiques aussi.
 
 Comme au sprint 1 du cours Web, les données descendent de la page vers les composants par props. Le seul état local est l'instant de lecture de la vidéo (`useState`), partagé entre `VideoOverlay` et les courbes pour surligner l'image courante (S2).
 
@@ -356,7 +413,7 @@ Les tests de calcul sont écrits avant le code, la vidéo ne quitte jamais la ma
 | Bout en bout | Vraie vidéo de 2 s | Statut `done`, synthèse présente |
 | Cadence de capture | Ralenti à 240 images/s stocké à 30 images/s | Durées en secondes réelles (CA10) |
 
-Pendant le cadrage, trois calculs ont été vérifiés en Python : la spline (erreur de 10⁻¹⁶ sur le polynôme), la vitesse (0,04 %) et le X-factor de l'option C1 (30,0° sur 4 tours). Côté front, les critères Given/When/Then se vérifient dans le navigateur ; Vitest peut couvrir l'arrêt du suivi au statut `done`.
+Pendant le cadrage, trois calculs ont été vérifiés en Python : la spline (erreur de 10⁻¹⁶ sur le polynôme), la vitesse (0,04 %) et le X-factor de l'option C1 (30,0° sur 4 tours). Côté front, les critères Given/When/Then se vérifient dans le navigateur ; Vitest peut couvrir l'arrêt du suivi au statut `done`. Depuis T11b, Playwright (Chromium seul, API simulée) les rejoue en tests de bout en bout (`make e2e`) et produit des captures des pages (`make screenshots`), relues par l'agent `ui-reviewer` ; rien de cela n'entre dans `make check`, la CI n'ayant pas de navigateur.
 
 **Vie privée (partie 7.7 du cours)**
 
@@ -372,7 +429,7 @@ Pendant le cadrage, trois calculs ont été vérifiés en Python : la spline (er
 - Fichier enregistré sous un nom généré, jamais sous le nom envoyé, pour éviter les chemins piégés.
 - CORS limité à l'origine du front.
 
-**Observabilité** : un log JSON par étape et par analyse, avec l'id, la durée de l'étape, la part d'images fiables, le nombre de trous et le plus long. Ces lignes alimentent les KPI techniques de la section 9.
+**Observabilité** : un log JSON par étape et par analyse, avec l'id, la durée de l'étape, la part d'images fiables, le nombre de trous et le plus long. Écart (T10) : le log de fin donne la part d'images fiables, la part d'images interpolées et le plus long trou, mais pas le nombre de trous, que `summary.json` n'expose pas encore. Ces lignes alimentent les KPI techniques de la section 9.
 
 **Docker Compose** : deux services, `api` (Python, MediaPipe) et `front` (Vite), plus un volume `data/`. Vérifier au sprint 0 que le paquet `mediapipe` s'installe dans l'image, surtout sur puce ARM ; sinon, lancer l'API dans un environnement virtuel.
 
@@ -402,25 +459,31 @@ Les 20 h tiennent en quatre blocs, avec un go/no-go à la 3e heure : si MediaPip
 
 | # | Bloc | Tâche | Estimé (h) | Réel (h) | Statut |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Sprint 0 — Démarrage | Dépôt, squelettes API et front, Docker Compose, `AGENTS.md` | 0,5 |  | Fait |
-| 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 | à compléter | Fait : 2 lancers à Luminy le 7 déc., 240 i/s, **dans l'axe, caméra au ras du sol** (et non de côté) ; plus Hindelang (240 i/s, en ligne) |
-| 3 | Sprint 0 — Démarrage | Spike MediaPipe : part d'images visibles à travers le filet, pieds compris, temps de traitement, inversions ; go/no-go | 1 |  | Fait : go conditionnel (poignets sous le seuil de 70 % : au tournage, au moins un poignet visible sur ≥ 80 % des images à ± 0,1 s des points bas ; filet et niveau de caméra à vérifier aussi) |
-| 4 | Sprint 1 — Pipeline | Pose 3D et détection des occlusions (M2) | 2 |  | Fait |
-| 5 | Sprint 1 — Pipeline | Correction des inversions gauche/droite (S1) | 1 |  | Fait pour les échanges brutaux ; miroir face/dos reporté à la tâche 7 (rôle des pieds) |
-| 6 | Sprint 1 — Pipeline | Interpolation par spline et marquage (M3) | 1 |  | Fait |
-| 7 | Sprint 1 — Pipeline | Poses et levers du pied droit, points bas, métriques par tour (M4) | 2,5 | à compléter | Fait (T07a à T07h, Jalon 1 `hammer analyze`) ; en attente de l'entraîneuse : levers (+3 à +9 images, H7), sens de rotation (H2), H1, H11, H12, H14 |
-| 8 | Sprint 1 — Pipeline | Repérage manuel des appuis sur une vidéo, image par image | 0,5 | à compléter | Fait (T08 : Hindelang, 2 passages ; puis validation et reference-01 en T09) |
-| 9 | Sprint 1 — Pipeline | Validation : masquage artificiel, écart au repérage manuel, seuils finaux | 1 | à compléter | Fait (T09, décisions du 2026-12-11 : seuils gelés, interpolation option (c)) ; levers non tenus (H7) |
-| 9b | Sprint 1 — Hors estimation | T05b (inversions à 120 i/s), T06b, T07d (décision unique de tour, 4 relectures), T07e (R8 et R3 sur les appuis), T07f (vitesse et rayon), T07g (`hammer analyze`), T07h (ancrage H1) | 0 | à compléter | Fait ; c'est le dépassement du sprint 1 |
-| 10 | Sprint 2 — Application | API, tâche de fond, SQLite, cadence de capture, codes d'erreur (M1) | 2,5 |  | À faire |
-| 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 |  | À faire |
-| 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 |  | À faire |
-| 13 | Sprint 2 — Application | Suppression d'une analyse (S3) | 0,5 |  | À faire |
-| 14 | Clôture | Recette des 10 critères d'acceptance | 0,5 |  | À faire |
-| 15 | Clôture | Exposé : support, démo en direct et vidéo de secours | 1 |  | À faire |
-| 16 | Clôture | Rétrospective et README | 0,5 |  | À faire |
+| 1 | Sprint 0 — Démarrage | Dépôt, squelettes API et front, Docker Compose, `AGENTS.md` | 0,5 | 0,5 | Fait |
+| 2 | Sprint 0 — Démarrage | Filmer 3 lancers avec l'entraîneuse en journée, à 120-240 images/s, de côté ; sinon trouver des vidéos en ligne à cadence connue | 1 | 1 | Fait : 2 lancers à Luminy le 7 déc., 240 i/s, **dans l'axe, caméra au ras du sol** (et non de côté) ; plus Hindelang (240 i/s, en ligne) |
+| 3 | Sprint 0 — Démarrage | Spike MediaPipe : part d'images visibles à travers le filet, pieds compris, temps de traitement, inversions ; go/no-go | 1 | 1 | Fait : go conditionnel (poignets sous le seuil de 70 % : au tournage, au moins un poignet visible sur ≥ 80 % des images à ± 0,1 s des points bas ; filet et niveau de caméra à vérifier aussi) |
+| 4 | Sprint 1 — Pipeline | Pose 3D et détection des occlusions (M2) | 2 | 2 | Fait |
+| 5 | Sprint 1 — Pipeline | Correction des inversions gauche/droite (S1) | 1 | 2 | Fait pour les échanges brutaux ; miroir face/dos reporté à la tâche 7 (rôle des pieds) |
+| 6 | Sprint 1 — Pipeline | Interpolation par spline et marquage (M3) | 1 | 1,5 | Fait |
+| 7 | Sprint 1 — Pipeline | Poses et levers du pied droit, points bas, métriques par tour (M4) | 2,5 | 4 | Fait (T07a à T07h, Jalon 1 `hammer analyze`) ; en attente de l'entraîneuse : levers (+3 à +9 images, H7), sens de rotation (H2), H1, H11, H12, H14 |
+| 8 | Sprint 1 — Pipeline | Repérage manuel des appuis sur une vidéo, image par image | 0,5 | 0,5 | Fait (T08 : Hindelang, 2 passages ; puis validation et reference-01 en T09) |
+| 9 | Sprint 1 — Pipeline | Validation : masquage artificiel, écart au repérage manuel, seuils finaux | 1 | 1,5 | Fait (T09, décisions du 2026-12-11 : seuils gelés, interpolation option (c)) ; levers non tenus (H7) |
+| 9b | Sprint 1 — Hors estimation | T05b (inversions à 120 i/s), T06b, T07d (décision unique de tour, 4 relectures), T07e (R8 et R3 sur les appuis), T07f (vitesse et rayon), T07g (`hammer analyze`), T07h (ancrage H1) | 0 | inclus (lignes 5 à 7) | Fait ; c'est le dépassement du sprint 1 |
+| 10 | Sprint 2 — Application | API, tâche de fond, SQLite, cadence de capture, codes d'erreur (M1) | 2,5 | 0,5 | Fait (T10) : `POST`, suivi, liste, séries et points ; vidéo et suppression avec les tâches 12 et 13 |
+| 11 | Sprint 2 — Application | Page de résultats : tableau par tour et courbes (M5) | 3 | 1 | Fait (T11) : dépôt, suivi, tableau par tour, 3 courbes synchronisées ; rendu visuel à vérifier dans le navigateur |
+| 11b | Sprint 2 — Application | Outillage : captures Playwright, tests de bout en bout, agent `ui-reviewer` | 1 | 1,5 | Fait (T11b) : `make e2e`, `make screenshots`, première relecture visuelle de T11 (constats dans la fiche T11b) |
+| 11c | Sprint 2 — Application | Corrections visuelles de T11 : les 7 constats « tout de suite » de la relecture `ui-reviewer` (H1 à H3, M1 à M4) | 1 | 1,5 | Fait (T11c) : « Confiance » en 2e colonne et avance du pied droit en 3e, 1re colonne collante, courbes à l'échelle de l'écran (texte à 12 px sur téléphone), hachures d'au moins 6 px, `fg.error` à 8,37:1, consigne en cas d'échec, lien « Analyser un autre lancer » en bouton |
+| 12 | Sprint 2 — Application | Vidéo avec squelette, poses du pied et points bas (S2) | 1,5 | 3,5 | Fait (T12) : route `/video` (206), squelette synchronisé à 1 image près (CA6), points interpolés en tirets orange, instant partagé avec les courbes, pas à pas par image et par événement, M6 ; périmètre complet validé (environ 3 h prévues) |
+| 13 | Sprint 2 — Application | Suppression d'une analyse (S3) | 0,5 | 0 | Coupée (Should) le 2026-12-16 pour préparer l'exposé : CA7 non tenu, `DELETE` absent |
+| 14 | Clôture | Recette des 10 critères d'acceptance | 0,5 | 0,5 | Fait sur les tests (§4, recette T14) : 9 critères tenus, CA6 sans marge sur `reference-01`, CA7 coupé ; essai manuel `make dev` sur `reference-01` validé le 2026-12-16 |
+| 15 | Clôture | Exposé : support, démo en direct et vidéo de secours | 1 | en cours | En cours |
+| 16 | Clôture | Rétrospective et README | 0,5 | 0,5 | Fait : `README.md` (démarrer, CLI de secours, limites, rétrospective) |
 
-Total : 2,5 h de démarrage, 8 h de pipeline, 7,5 h d'application et 2 h de clôture, soit 20 h.
+Total : 2,5 h de démarrage, 8 h de pipeline, 9,5 h d'application (dont 2 h ajoutées au sprint 2 : l'outillage, ligne 11b, et les corrections visuelles, ligne 11c) et 2 h de clôture, soit 22 h.
+
+Réel estimé : 23 h hors exposé (tâche 15, en cours), soit 2,5 h de démarrage, 11,5 h de
+pipeline (lignes 4 à 9, sous-tâches comprises), 8 h d'application et 1 h de clôture. Prévu : 22 h, soit 21,5 h sans la tâche 13 (coupée).
+*Heures réelles estimées d'après les créneaux de commits (`git log`), arrondies à la demi-heure.*
 
 **Point au 2026-12-15 (fin du sprint 1)** : le Jalon 1 est atteint (`uv run python -m hammer analyze lancer.mp4 --capture-fps 240` écrit `summary.json`, `series.json`, `landmarks.json` et `curves.png` dans `data/<id>/`). La colonne « Réel (h) » est **à compléter par l'étudiant** (les dates de commit ne donnent pas les heures). Le pipeline a largement dépassé ses 8 h : la ligne 9b regroupe les tickets nés des relectures et de la validation (T05b, T06b, T07d à T07h), non estimés. **Coupes proposées au sprint 2**, dans l'ordre prévu par le tableau des risques : S3 (suppression d'une analyse, tâche 13) d'abord, puis S2 (vidéo avec squelette, tâche 12) si le retard dépasse 2 h ; le MVP garde M1 (API) et M5 (tableau par tour et courbes). La validation (tâches 8 et 9) est faite et n'est pas coupée. Les réponses de l'entraîneuse (questions 1 à 11 du registre, priorité H1, H12, H14, H11) peuvent encore changer le découpage en tours, sans changer l'architecture.
 

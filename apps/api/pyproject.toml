@@ -30,6 +30,8 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# `synthetic_pose.py` est partagé par tests/ et tests/api/ (T10).
+pythonpath = ["tests"]
 addopts = "-ra"
 
 [tool.ruff]

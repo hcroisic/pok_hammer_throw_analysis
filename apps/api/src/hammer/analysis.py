@@ -337,8 +337,8 @@ def build_summary(
             "rightFootLeadMs": [_num(k.turn.delta_s, 1000.0, 1) for k in turns],
             "singleSupportS": [_num(k.turn.single_support_s, digits=3) for k in turns],
             "doubleSupportS": [_num(k.turn.double_support_s, digits=3) for k in turns],
-            # Nom du contrat §7.2 ; l'unité est le m/s (R5).
-            "handsSpeedMaxMs": [
+            # m/s (R5) ; renommé de `handsSpeedMaxMs` en T11.
+            "handsSpeedMaxMps": [
                 None if k.speed is None else _num(k.speed.v_max_mps, digits=2) for k in turns
             ],
             "radiusMeanM": [
@@ -386,7 +386,7 @@ def _turn_detail(k: TurnSummary) -> dict[str, Any]:
         "rightFootLeadMs": _num(turn.delta_s, 1000.0, 1),
         "singleSupportS": _num(turn.single_support_s, digits=3),
         "doubleSupportS": _num(turn.double_support_s, digits=3),
-        "handsSpeedMaxMs": None if k.speed is None else _num(k.speed.v_max_mps, digits=2),
+        "handsSpeedMaxMps": None if k.speed is None else _num(k.speed.v_max_mps, digits=2),
         "handsSpeedMaxAtS": None if k.speed is None else _num(k.speed.t_v_max_s),
         "handsSpeedSource": None if k.speed is None else k.speed.v_max_source,
         "radiusMeanM": None if k.radius is None else _num(k.radius.mean_m, digits=3),
@@ -549,6 +549,14 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding="utf-8")
 
 
+_OUTPUT_FILES = (
+    "series.json",
+    "landmarks.json",
+    "curves.png",
+    "summary.json",
+)  # summary en dernier
+
+
 def run_analysis(
     video: Path,
     capture_fps: float,
@@ -558,27 +566,48 @@ def run_analysis(
     cache_dir: Path | None = None,
     plots: bool = True,
     pose_loader: Callable[[Path, float], LoadedPose] | None = None,
+    analysis_id: str | None = None,
+    on_stage: Callable[[str], None] | None = None,
+    model_path: Path = MODEL_PATH,
 ) -> AnalysisRun:
-    """Analyse `video` et écrit ses résultats dans `data_dir/<uuid7>/` (et nulle part ailleurs)."""
+    """Analyse `video` et écrit ses résultats dans `data_dir/<id>/` (et nulle part ailleurs).
+
+    - Sans `analysis_id` (CLI, T07g) : un `uuid7` est créé, et `data_dir/<id>/` n'apparaît qu'une
+      fois complet (écriture dans `data_dir/.<id>.partial/`, puis renommage).
+    - Avec `analysis_id` (API, T10) : `data_dir/<id>/` existe déjà et contient la vidéo ; les
+      sorties sont écrites dans `<id>/.partial/`, puis déplacées dans `<id>/`, `summary.json` en
+      dernier. En cas d'échec, `.partial/` est supprimé et la vidéo reste.
+    - `on_stage` reçoit `"pose"`, `"metrics"` puis `"writing"` (avancement et logs de l'API).
+    """
     if handedness != "right":
         raise AnalysisError("lanceur gaucher pas encore pris en charge (T07g)")
+    if analysis_id is not None and not (data_dir / analysis_id).is_dir():
+        raise AnalysisError(f"dossier de l'analyse absent : {analysis_id}")
+    stage = on_stage if on_stage is not None else (lambda _name: None)
     start = time.perf_counter()
     info = read_video_info(video, capture_fps)
+    stage("pose")
     loaded = (
         pose_loader(video, capture_fps)
         if pose_loader is not None
-        else load_pose(video, capture_fps, cache_dir=cache_dir)
+        else load_pose(video, capture_fps, cache_dir=cache_dir, model_path=model_path)
     )
+    stage("metrics")
     try:
         result = analyze_pose(loaded.pose, capture_fps, loaded.image_size, handedness)
     except ValueError as exc:
         raise AnalysisError(f"analyse impossible : {exc}") from exc
 
-    analysis_id = str(uuid7())
-    out_dir = data_dir / analysis_id
-    # Écriture dans un dossier caché puis renommage : jamais de `data/<id>/` partiel avec un
-    # `summary.json` « done » sans séries (relecture T07g, M-1).
-    partial = data_dir / f".{analysis_id}.partial"
+    stage("writing")
+    if analysis_id is None:
+        analysis_id = str(uuid7())
+        out_dir = data_dir / analysis_id
+        # Dossier caché puis renommage : jamais de `data/<id>/` partiel avec un `summary.json`
+        # « done » sans séries (relecture T07g, M-1).
+        partial = data_dir / f".{analysis_id}.partial"
+    else:
+        out_dir = data_dir / analysis_id
+        partial = out_dir / ".partial"
     partial.mkdir(parents=True, exist_ok=False)
     try:
         summary = build_summary(result, analysis_id, info)
@@ -586,9 +615,18 @@ def run_analysis(
         _write_json(partial / "series.json", build_series(result))
         _write_json(partial / "landmarks.json", build_landmarks(result))
         curves = write_curves(result, partial / "curves.png") if plots else False
-        partial.rename(out_dir)
+        if partial.parent == out_dir:
+            for name in _OUTPUT_FILES:
+                if (partial / name).exists():
+                    (partial / name).replace(out_dir / name)
+            partial.rmdir()
+        else:
+            partial.rename(out_dir)
     except BaseException:
         shutil.rmtree(partial, ignore_errors=True)
+        if partial.parent == out_dir:
+            for name in _OUTPUT_FILES:
+                (out_dir / name).unlink(missing_ok=True)
         raise
     return AnalysisRun(
         analysis_id=analysis_id,

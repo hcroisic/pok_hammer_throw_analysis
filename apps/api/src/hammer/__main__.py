@@ -156,7 +156,7 @@ def run_analyze(
     for turn in summary["turns"]:
         print(
             f"{turn['index']:>4} {_fmt(turn['durationS']):>7} {_fmt(turn['rightFootLeadMs']):>8}"
-            f" {_fmt(turn['singleSupportS']):>9} {_fmt(turn['handsSpeedMaxMs']):>11}"
+            f" {_fmt(turn['singleSupportS']):>9} {_fmt(turn['handsSpeedMaxMps']):>11}"
             f" {_fmt(turn['radiusLossMaxCm']):>12}  "
             + ("faible" if turn["lowConfidence"] else "bonne")
         )

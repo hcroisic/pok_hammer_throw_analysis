@@ -35,6 +35,14 @@ dist/
 coverage/
 *.tsbuildinfo
 
+# Playwright (T11b) : captures et rapports jetables
+apps/front/screenshots/
+apps/front/test-results/
+apps/front/playwright-report/
+apps/front/blob-report/
+# Vidéo synthétique des tests (T12), fabriquée par `make e2e` et `make screenshots`
+apps/front/e2e/.cache/
+
 # Éditeurs / OS
 .idea/
 .vscode/*

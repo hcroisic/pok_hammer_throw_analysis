@@ -1,111 +1,173 @@
-:root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
-
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
-
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
+/*
+ * Courbes (skill dataviz, palette de référence) : rôles en variables, valeurs claires et
+ * sombres au même endroit. Série : emplacement 1 (bleu), validé contre la surface claire
+ * (#ffffff) et sombre (#191919). Les couleurs de statut restent réservées aux badges.
+ * L'application est en thème clair ; les valeurs sombres suivent la classe `.dark` de Chakra.
+ */
+.viz-root {
+  --series-1: #257de0;
+  --viz-text: #666666;
+  --viz-grid: #e6e6e6;
+  --viz-band: #f4f4f4;
+  --viz-band-alt: #fafafa;
+  --viz-band-selected: #dbeafd;
+  --viz-hatch: #707070; /* ≥ 4:1 sur fond, bandes et tour sélectionné : marge pour le lissage (T11c) */
+  --viz-ink: #191919;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
+.dark .viz-root {
+  --series-1: #338ced;
+  --viz-text: #9c9c9c;
+  --viz-grid: #2e2e2e;
+  --viz-band: #222222;
+  --viz-band-alt: #1d1d1d;
+  --viz-band-selected: #1b3557;
+  --viz-hatch: #888888;
+  --viz-ink: #efefef;
 }
 
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
+.viz-chart {
+  display: block;
+  overflow: visible;
+  touch-action: pan-y;
+  /* Focus au clavier : la courbe et son titre restent sous le bloc collant de la vidéo (T12). */
+  scroll-margin-top: 24rem;
 }
 
-body {
-  margin: 0;
+.viz-chart:focus-visible {
+  outline: 2px solid var(--series-1);
+  outline-offset: 2px;
 }
 
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
+.viz-series-line {
+  fill: none;
+  stroke: var(--series-1);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
 }
 
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-p {
-  margin: 0;
+.viz-grid {
+  stroke: var(--viz-grid);
+  stroke-width: 1;
 }
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
+/* 12 px à l'écran : la viewBox suit la largeur affichée (relecture T11, H2). */
+.viz-axis-label,
+.viz-band-label {
+  fill: var(--viz-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+.viz-band {
+  fill: var(--viz-band);
+}
+
+.viz-band-alt {
+  fill: var(--viz-band-alt);
+}
+
+.viz-band-selected {
+  fill: var(--viz-band-selected);
+}
+
+/* Libellés de tour lisibles par-dessus les hachures : liseré de la couleur des bandes (T11c). */
+.viz-band-label {
+  paint-order: stroke;
+  stroke: var(--viz-band-alt);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.viz-hatch-line {
+  stroke: var(--viz-hatch);
+  stroke-width: 2; /* 1,5 px à 45° tombait à 2,5:1 une fois lissé à l'écran (relecture T11c) */
+}
+
+/* Point bas plus marqué que les hachures (relecture T11, M1), net et non lissé sur 2 pixels. */
+.viz-low-point {
+  stroke: var(--viz-text);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  shape-rendering: crispEdges;
+}
+
+.viz-marker {
+  fill: var(--viz-ink);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.viz-cursor {
+  stroke: var(--viz-ink);
+  stroke-width: 1;
+}
+
+.viz-cursor-dot {
+  fill: var(--series-1);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+/*
+ * Squelette sur la vidéo (T12, CA6). Mesuré : blanc ; interpolé : orange en tirets, points creux
+ * (R1 : un motif et le mot « interpolé », jamais la couleur seule). L'orange est celui du statut
+ * « prudence » (badge « ⚠ Faible confiance ») ; il ne sert jamais à une série. Liseré sombre :
+ * lisible sur le filet, l'herbe ou le ciel. Épaisseurs en pixels d'écran (`non-scaling-stroke`).
+ */
+.overlay-root {
+  --overlay-measured: #ffffff;
+  --overlay-interpolated: #fb923c; /* orange.400 de Chakra */
+  --overlay-halo: rgba(0, 0, 0, 0.8);
+}
+
+.overlay-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.overlay-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none; /* les contrôles du lecteur restent cliquables */
+}
+
+.overlay-svg *,
+.overlay-legend * {
+  vector-effect: non-scaling-stroke;
+}
+
+.overlay-halo {
+  stroke: var(--overlay-halo);
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
+.overlay-segment {
+  stroke: var(--overlay-measured);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.overlay-segment.overlay-interpolated {
+  stroke: var(--overlay-interpolated);
+  stroke-dasharray: 6 4;
+  stroke-linecap: butt;
+}
+
+.overlay-joint {
+  fill: var(--overlay-measured);
+  stroke: var(--overlay-halo);
+  stroke-width: 1.5;
+}
+
+.overlay-joint.overlay-interpolated {
+  fill: var(--overlay-halo);
+  stroke: var(--overlay-interpolated);
+  stroke-width: 2;
 }
