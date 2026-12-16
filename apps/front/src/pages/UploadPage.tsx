@@ -14,7 +14,11 @@ export function UploadPage() {
         <Text color="fg.muted">
           Une vidéo d’un lancer de marteau donne, tour par tour, l’avance du
           pied droit sur le point bas, les durées d’appui, la vitesse des mains
-          et le rayon. La vidéo reste sur cet ordinateur.
+          et le rayon. La vidéo reste sur cet ordinateur*.
+        </Text>
+        <Text textStyle="xs" color="fg.muted">
+          * L’ordinateur où tourne l’analyse (l’API) : depuis un téléphone, la
+          vidéo lui est envoyée.
         </Text>
       </Stack>
       <UploadForm
