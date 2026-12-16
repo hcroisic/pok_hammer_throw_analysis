@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { LowConfidenceReason } from '../api/types'
 import {
   formatCm,
   formatLead,
@@ -71,12 +72,29 @@ describe('statusLabel (R4)', () => {
 
 describe('lowConfidenceText (R3)', () => {
   it('traduit les motifs en clair', () => {
-    expect(lowConfidenceText(['speed', 'radius'])).toBe(
-      'vitesse : moins de 80 % d’images fiables ; rayon : moins de 80 % d’images fiables',
+    expect(lowConfidenceText(['duration', 'lead'])).toBe(
+      'durée : point bas peu fiable ; avance du pied : instant peu fiable',
     )
     expect(lowConfidenceText(['anchoring'])).toBe(
       'le pied levé ne correspond pas à la latéralité déclarée',
     )
     expect(lowConfidenceText([])).toBe('')
+  })
+
+  it('regroupe les indicateurs qui ont le même motif (relecture T11c : motifs moins longs)', () => {
+    expect(lowConfidenceText(['speed', 'radius'])).toBe(
+      'vitesse et rayon : moins de 80 % d’images fiables',
+    )
+    expect(lowConfidenceText(['duration', 'speed', 'radius'])).toBe(
+      'durée : point bas peu fiable ; vitesse et rayon : moins de 80 % d’images fiables',
+    )
+  })
+
+  it('un motif inconnu (pipeline plus récent que le front) ne fait pas tomber la page', () => {
+    const unknown = 'nouveau' as LowConfidenceReason
+
+    expect(lowConfidenceText(['speed', unknown])).toBe(
+      'vitesse : moins de 80 % d’images fiables ; nouveau : peu fiable',
+    )
   })
 })

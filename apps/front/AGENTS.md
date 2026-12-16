@@ -22,6 +22,9 @@
   `src/pages/` (une page par route), `src/test/` (rendu HTML et données d'exemple).
 - Courbes en SVG écrit à la main (pas de bibliothèque de graphiques) ; couleurs dans
   `src/index.css` (variables `--series-1`, `--viz-*`), statut jamais par la couleur seule.
+  La viewBox suit la largeur affichée (`ResizeObserver`) : 1 unité = 1 px, texte à 12 px (T11c).
+- Thème Chakra : `src/theme.ts` (`createSystem`), partagé par `main.tsx` et `renderHtml` ;
+  seul écart avec `defaultSystem` : `fg.error` en `red.700` (contraste, T11c).
 - Tests : Vitest, fichier `X.test.ts(x)` à côté du module. Composants rendus avec
   `renderHtml` (`src/test/render.tsx`, `react-dom/server`) : ni jsdom ni Testing Library.
 - Playwright (`e2e/`, `playwright.config.ts`) :

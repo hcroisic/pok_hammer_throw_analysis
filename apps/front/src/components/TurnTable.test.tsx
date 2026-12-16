@@ -72,8 +72,43 @@ describe('TurnTable (M5, R5, R3, R9)', () => {
     )
 
     expect(text).toContain('Faible confiance')
-    expect(text).toContain('vitesse : moins de 80 % d’images fiables')
+    expect(text).toContain('vitesse et rayon : moins de 80 % d’images fiables')
     expect(text).toContain('(imprécis)')
+  })
+
+  it('« Confiance » en 2e colonne, puis l’avance du pied droit (relecture T11, H1 ; ordre du cadrage §6)', () => {
+    const a = analysis()
+    const html = renderHtml(
+      <TurnTable
+        turns={a.turns}
+        quality={a.quality}
+        selectedTurn={null}
+        onSelect={noop}
+      />,
+    )
+    const headers = [...html.matchAll(/<th(?:\s[^>]*)?>([\s\S]*?)<\/th>/g)].map(
+      (match) => textOf(match[1]),
+    )
+
+    expect(headers.slice(0, 4)).toEqual([
+      'Tour',
+      'Confiance',
+      'Avance du pied droit (ms)',
+      'Durée (s)',
+    ])
+    expect(headers).toHaveLength(9)
+
+    // Chaque valeur reste sous son en-tête : 1re ligne du corps, tour 1.
+    const body = html.slice(html.indexOf('<tbody'))
+    const firstRow = body.slice(0, body.indexOf('</tr>'))
+    const cells = [
+      ...firstRow.matchAll(/<td(?:\s[^>]*)?>([\s\S]*?)<\/td>/g),
+    ].map((match) => textOf(match[1]))
+    expect(cells).toHaveLength(9)
+    expect(cells[0]).toBe('Tour 1')
+    expect(cells[1]).toContain('Faible confiance')
+    expect(cells[2]).toBe('221 ms ± 4 ms')
+    expect(cells[3]).toBe('0,971 s')
   })
 
   it('marque le tour sélectionné', () => {

@@ -11,7 +11,7 @@
   --viz-band: #f4f4f4;
   --viz-band-alt: #fafafa;
   --viz-band-selected: #dbeafd;
-  --viz-hatch: #7a7a7a; /* ≥ 3:1 sur fond, bandes et tour sélectionné */
+  --viz-hatch: #707070; /* ≥ 4:1 sur fond, bandes et tour sélectionné : marge pour le lissage (T11c) */
   --viz-ink: #191919;
 }
 
@@ -50,10 +50,11 @@
   stroke-width: 1;
 }
 
+/* 12 px à l'écran : la viewBox suit la largeur affichée (relecture T11, H2). */
 .viz-axis-label,
 .viz-band-label {
   fill: var(--viz-text);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -69,21 +70,25 @@
   fill: var(--viz-band-selected);
 }
 
+/* Libellés de tour lisibles par-dessus les hachures : liseré de la couleur des bandes (T11c). */
+.viz-band-label {
+  paint-order: stroke;
+  stroke: var(--viz-band-alt);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
 .viz-hatch-line {
   stroke: var(--viz-hatch);
-  stroke-width: 1.5;
+  stroke-width: 2; /* 1,5 px à 45° tombait à 2,5:1 une fois lissé à l'écran (relecture T11c) */
 }
 
-.viz-hatch-swatch {
-  fill: var(--viz-band);
-  stroke: var(--viz-hatch);
-  stroke-dasharray: 2 2;
-}
-
+/* Point bas plus marqué que les hachures (relecture T11, M1), net et non lissé sur 2 pixels. */
 .viz-low-point {
   stroke: var(--viz-text);
-  stroke-width: 1;
-  stroke-dasharray: 4 3;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  shape-rendering: crispEdges;
 }
 
 .viz-marker {

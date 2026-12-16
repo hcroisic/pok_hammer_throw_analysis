@@ -1,4 +1,4 @@
-import { Heading, Link, Stack, Text } from '@chakra-ui/react'
+import { Button, Heading, Stack, Text } from '@chakra-ui/react'
 import { Link as RouterLink } from 'react-router'
 
 export function NotFoundPage() {
@@ -6,9 +6,10 @@ export function NotFoundPage() {
     <Stack gap="3">
       <Heading size="lg">Page introuvable</Heading>
       <Text>Cette adresse ne correspond à aucune page.</Text>
-      <Link asChild>
+      {/* Un lien avec l'allure d'un bouton, comme sur la page d'analyse (relecture T11, M4). */}
+      <Button asChild alignSelf="start">
         <RouterLink to="/">Analyser un lancer</RouterLink>
-      </Link>
+      </Button>
     </Stack>
   )
 }

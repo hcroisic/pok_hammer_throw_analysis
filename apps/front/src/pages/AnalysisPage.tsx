@@ -8,7 +8,6 @@ import {
   Button,
   HStack,
   Heading,
-  Link,
   Spinner,
   Stack,
   Text,
@@ -110,6 +109,29 @@ function Charts({
   )
 }
 
+/**
+ * Retour au dépôt : un lien (`<a href="/">`) qui a l'allure d'un bouton (relecture T11, M4). En
+ * `outline`, la bordure prend `fg.muted` : celle de Chakra (1,27:1) ne le distinguait pas du texte.
+ */
+function NewAnalysisLink({
+  variant,
+  label = 'Analyser un autre lancer',
+}: {
+  variant: 'solid' | 'outline'
+  label?: string
+}) {
+  return (
+    <Button
+      asChild
+      variant={variant}
+      borderColor={variant === 'outline' ? 'fg.muted' : undefined}
+      alignSelf="start"
+    >
+      <RouterLink to="/">{label}</RouterLink>
+    </Button>
+  )
+}
+
 export function AnalysisPage() {
   const { id = '' } = useParams()
   const analysis = useAnalysis(id)
@@ -134,9 +156,7 @@ export function AnalysisPage() {
               ? analysis.error.message
               : 'Erreur inconnue'}
         </Text>
-        <Link asChild>
-          <RouterLink to="/">Analyser un autre lancer</RouterLink>
-        </Link>
+        <NewAnalysisLink variant="solid" />
       </Stack>
     )
   }
@@ -184,9 +204,12 @@ export function AnalysisPage() {
           )}
         </Stack>
       )}
-      <Link asChild>
-        <RouterLink to="/">Analyser un autre lancer</RouterLink>
-      </Link>
+      {/* Après un échec, seule suite possible : bouton plein, dans les mots de la consigne (M3). */}
+      {data.status === 'failed' ? (
+        <NewAnalysisLink variant="solid" label="Déposer de nouveau la vidéo" />
+      ) : (
+        <NewAnalysisLink variant="outline" />
+      )}
     </Stack>
   )
 }

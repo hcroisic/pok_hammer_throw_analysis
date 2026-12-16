@@ -5,9 +5,19 @@
  * - une valeur absente coupe la courbe (R2, CA5) ; les images interpolées sont hachurées (R1) ;
  * - bandes de tour, points bas en pointillés, levers et poses du pied droit en marqueurs ;
  * - une seule série par courbe : pas de légende de série, le titre porte l'unité (R5).
+ *
+ * Relecture T11 : la viewBox suit la largeur affichée (1 unité = 1 px), pour que le texte garde
+ * 12 px sur téléphone (H2) ; une zone interpolée fait au moins 6 px de large, pour ne pas être
+ * prise pour un point bas (M1).
  */
 import { Box, HStack, Text } from '@chakra-ui/react'
-import { useId, type KeyboardEvent, type PointerEvent } from 'react'
+import {
+  useId,
+  useLayoutEffect,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react'
 import {
   extentWithin,
   linearScale,
@@ -16,6 +26,7 @@ import {
   niceTicks,
   pathSegments,
   windowRange,
+  xTickCount,
   type TurnBand,
 } from '../lib/chart'
 
@@ -40,16 +51,62 @@ export interface MetricChartProps {
   format: (value: number) => string
 }
 
-const WIDTH = 800
-const HEIGHT = 150
+/** Largeur avant la première mesure (rendu serveur des tests Vitest). */
+const FALLBACK_WIDTH = 800
+/**
+ * Hauteur : celle de T11 (150 pour 800 de large) tant qu'elle dépasse 150 px. Sur bureau, la
+ * courbe garde sa hauteur d'avant T11c ; sur téléphone, elle ne descend pas sous 150 px.
+ */
+const MIN_HEIGHT = 150
+const HEIGHT_PER_WIDTH = 150 / 800
 const MARGIN = { top: 10, right: 12, bottom: 22, left: 52 }
-const PLOT_W = WIDTH - MARGIN.left - MARGIN.right
-const PLOT_H = HEIGHT - MARGIN.top - MARGIN.bottom
+/** Largeur minimale d'une zone hachurée : une image isolée à 240 i/s ne fait que 1 à 3 px. */
+const HATCH_MIN_WIDTH = 6
+
+/**
+ * Largeur affichée d'un élément, suivie par `ResizeObserver` (sans dépendance). Mesurée avant que
+ * le navigateur peigne (`useLayoutEffect`) ; `FALLBACK_WIDTH` tant qu'elle ne l'est pas. La ref de
+ * rappel suit le nœud, même s'il n'apparaît qu'après coup (courbe d'abord sans données).
+ */
+function useWidth() {
+  const [node, setNode] = useState<HTMLDivElement | null>(null)
+  const [width, setWidth] = useState(FALLBACK_WIDTH)
+  useLayoutEffect(() => {
+    if (!node) return
+    const measure = () => {
+      const measured = node.getBoundingClientRect().width
+      if (measured > 0) setWidth(measured)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [node])
+  return [setNode, width] as const
+}
+
+/** Motif de hachures à 45° (R1), le même dans la courbe et dans la case de légende. */
+function HatchPattern({ id }: { id: string }) {
+  return (
+    <pattern
+      id={id}
+      width="6"
+      height="6"
+      patternUnits="userSpaceOnUse"
+      patternTransform="rotate(45)"
+    >
+      <line x1="0" y1="0" x2="0" y2="6" className="viz-hatch-line" />
+    </pattern>
+  )
+}
 
 function LegendSwatch({
   kind,
+  hatchId = '',
 }: {
   kind: 'line' | 'hatch' | 'dash' | 'liftoff' | 'touchdown'
+  hatchId?: string
 }) {
   return (
     <svg width="18" height="10" aria-hidden="true">
@@ -57,7 +114,12 @@ function LegendSwatch({
         <line x1="0" y1="5" x2="18" y2="5" className="viz-series-line" />
       )}
       {kind === 'hatch' && (
-        <rect width="18" height="10" className="viz-hatch-swatch" />
+        <>
+          <defs>
+            <HatchPattern id={hatchId} />
+          </defs>
+          <rect width="18" height="10" fill={`url(#${hatchId})`} />
+        </>
       )}
       {kind === 'dash' && (
         <line x1="0" y1="5" x2="18" y2="5" className="viz-low-point" />
@@ -86,6 +148,7 @@ export function MetricChart({
   format,
 }: MetricChartProps) {
   const hatchId = `hatch-${useId().replace(/:/g, '')}`
+  const [measureRef, width] = useWidth()
   // Échelle y sur les seules images affichées : un pic hors fenêtre n'écrase pas les tours.
   const range = extentWithin(t, values, domainT)
   const heading = `${title} (${unit})`
@@ -101,12 +164,15 @@ export function MetricChart({
 
   const pad = (range[1] - range[0]) * 0.08 || Math.abs(range[0]) * 0.1 || 1
   const domainY: [number, number] = [range[0] - pad, range[1] + pad]
-  const x = linearScale(domainT, [MARGIN.left, MARGIN.left + PLOT_W])
-  const y = linearScale(domainY, [MARGIN.top + PLOT_H, MARGIN.top])
+  const height = Math.max(MIN_HEIGHT, Math.round(width * HEIGHT_PER_WIDTH))
+  const plotW = Math.max(1, width - MARGIN.left - MARGIN.right)
+  const plotH = height - MARGIN.top - MARGIN.bottom
+  const x = linearScale(domainT, [MARGIN.left, MARGIN.left + plotW])
+  const y = linearScale(domainY, [MARGIN.top + plotH, MARGIN.top])
   const frame = t.length > 1 ? (t[t.length - 1] - t[0]) / (t.length - 1) : 0
   const runs = maskRuns(t, interpolated)
   const segments = pathSegments(t, values, x, y)
-  const xTicks = niceTicks(domainT, 8)
+  const xTicks = niceTicks(domainT, xTickCount(plotW))
   const yTicks = niceTicks(domainY, 3)
   const cursor =
     cursorIndex !== null && cursorIndex >= 0 && cursorIndex < t.length
@@ -125,9 +191,9 @@ export function MetricChart({
 
   const timeAt = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
-    const viewX = ((event.clientX - box.left) / box.width) * WIDTH
+    const viewX = ((event.clientX - box.left) / box.width) * width
     return (
-      domainT[0] + ((viewX - MARGIN.left) / PLOT_W) * (domainT[1] - domainT[0])
+      domainT[0] + ((viewX - MARGIN.left) / plotW) * (domainT[1] - domainT[0])
     )
   }
 
@@ -142,7 +208,7 @@ export function MetricChart({
   }
 
   return (
-    <Box className="viz-root">
+    <Box className="viz-root" ref={measureRef}>
       <HStack justify="space-between" wrap="wrap" gap="3">
         <Text fontWeight="semibold">{heading}</Text>
         <HStack gap="3" fontSize="xs" color="fg.muted" wrap="wrap">
@@ -151,7 +217,8 @@ export function MetricChart({
           </HStack>
           {runs.length > 0 && (
             <HStack gap="1">
-              <LegendSwatch kind="hatch" /> interpolé
+              <LegendSwatch kind="hatch" hatchId={`${hatchId}-legend`} />{' '}
+              interpolé
             </HStack>
           )}
           {markers.some((m) => m.kind === 'liftoff') && (
@@ -167,7 +234,7 @@ export function MetricChart({
         </HStack>
       </HStack>
       <svg
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        viewBox={`0 0 ${width} ${height}`}
         width="100%"
         role="slider"
         aria-label={`${heading} en fonction du temps. Valeurs par tour dans le tableau.`}
@@ -184,50 +251,29 @@ export function MetricChart({
         onKeyDown={onKeyDown}
       >
         <defs>
-          <pattern
-            id={hatchId}
-            width="6"
-            height="6"
-            patternUnits="userSpaceOnUse"
-            patternTransform="rotate(45)"
-          >
-            <line x1="0" y1="0" x2="0" y2="6" className="viz-hatch-line" />
-          </pattern>
+          <HatchPattern id={hatchId} />
           <clipPath id={`${hatchId}-clip`}>
-            <rect
-              x={MARGIN.left}
-              y={MARGIN.top}
-              width={PLOT_W}
-              height={PLOT_H}
-            />
+            <rect x={MARGIN.left} y={MARGIN.top} width={plotW} height={plotH} />
           </clipPath>
         </defs>
         {/* Tout ce qui suit le temps est découpé à la zone de tracé (fenêtre centrée sur les tours). */}
         <g clipPath={`url(#${hatchId}-clip)`}>
           {bands.map((band) => (
-            <g key={band.index}>
-              <rect
-                data-role="turn-band"
-                x={x(band.start)}
-                y={MARGIN.top}
-                width={Math.max(0, x(band.end) - x(band.start))}
-                height={PLOT_H}
-                className={
-                  band.index === selectedTurn
-                    ? 'viz-band viz-band-selected'
-                    : band.index % 2
-                      ? 'viz-band'
-                      : 'viz-band viz-band-alt'
-                }
-              />
-              <text
-                x={x(band.start) + 4}
-                y={MARGIN.top + 11}
-                className="viz-band-label"
-              >
-                T{band.index}
-              </text>
-            </g>
+            <rect
+              key={band.index}
+              data-role="turn-band"
+              x={x(band.start)}
+              y={MARGIN.top}
+              width={Math.max(0, x(band.end) - x(band.start))}
+              height={plotH}
+              className={
+                band.index === selectedTurn
+                  ? 'viz-band viz-band-selected'
+                  : band.index % 2
+                    ? 'viz-band'
+                    : 'viz-band viz-band-alt'
+              }
+            />
           ))}
         </g>
 
@@ -235,7 +281,7 @@ export function MetricChart({
           <g key={`y${tick}`}>
             <line
               x1={MARGIN.left}
-              x2={MARGIN.left + PLOT_W}
+              x2={MARGIN.left + plotW}
               y1={y(tick)}
               y2={y(tick)}
               className="viz-grid"
@@ -254,7 +300,7 @@ export function MetricChart({
           <text
             key={`x${tick}`}
             x={x(tick)}
-            y={HEIGHT - 6}
+            y={height - 6}
             textAnchor="middle"
             className="viz-axis-label"
           >
@@ -263,16 +309,35 @@ export function MetricChart({
         ))}
 
         <g clipPath={`url(#${hatchId}-clip)`}>
-          {runs.map(([start, end]) => (
-            <rect
-              key={`i${start}`}
-              data-role="interpolated"
-              x={x(start - frame / 2)}
-              y={MARGIN.top}
-              width={Math.max(1, x(end + frame / 2) - x(start - frame / 2))}
-              height={PLOT_H}
-              fill={`url(#${hatchId})`}
-            />
+          {runs.map(([start, end]) => {
+            const left = x(start - frame / 2)
+            const right = x(end + frame / 2)
+            // Élargie et centrée : des hachures, et non un trait pris pour un point bas (M1).
+            const zoneWidth = Math.max(HATCH_MIN_WIDTH, right - left)
+            return (
+              <rect
+                key={`i${start}`}
+                data-role="interpolated"
+                x={(left + right - zoneWidth) / 2}
+                y={MARGIN.top}
+                width={zoneWidth}
+                height={plotH}
+                fill={`url(#${hatchId})`}
+              />
+            )
+          })}
+
+          {/* Libellés de tour sur les hachures (jamais barrés), mais sous la courbe : leur liseré n'y
+              fait pas de faux trou (R2). */}
+          {bands.map((band) => (
+            <text
+              key={`label${band.index}`}
+              x={x(band.start) + 4}
+              y={MARGIN.top + 12}
+              className="viz-band-label"
+            >
+              T{band.index}
+            </text>
           ))}
 
           {lowPoints.map((time) => (
@@ -282,7 +347,7 @@ export function MetricChart({
               x1={x(time)}
               x2={x(time)}
               y1={MARGIN.top}
-              y2={MARGIN.top + PLOT_H}
+              y2={MARGIN.top + plotH}
               className="viz-low-point"
             />
           ))}
@@ -299,7 +364,7 @@ export function MetricChart({
           {markers.map((marker) => {
             const value = values[nearestIndex(t, marker.t)]
             const cx = x(marker.t)
-            const cy = value === null ? MARGIN.top + PLOT_H - 6 : y(value)
+            const cy = value === null ? MARGIN.top + plotH - 6 : y(value)
             return marker.kind === 'liftoff' ? (
               <path
                 key={`m${marker.kind}${marker.t}`}
@@ -325,7 +390,7 @@ export function MetricChart({
                 x1={x(t[cursor])}
                 x2={x(t[cursor])}
                 y1={MARGIN.top}
-                y2={MARGIN.top + PLOT_H}
+                y2={MARGIN.top + plotH}
                 className="viz-cursor"
               />
               {cursorValue !== null && (

@@ -62,16 +62,36 @@ export function statusLabel(status: AnalysisStatus, progress: number): string {
   return STATUS_LABELS[status]
 }
 
-const REASON_TEXT: Record<LowConfidenceReason, string> = {
-  duration: 'durée : point bas peu fiable',
-  support: 'appui : lever ou pose peu fiable',
-  lead: 'avance du pied : instant peu fiable',
-  speed: 'vitesse : moins de 80 % d’images fiables',
-  radius: 'rayon : moins de 80 % d’images fiables',
-  anchoring: 'le pied levé ne correspond pas à la latéralité déclarée',
+/** Motif de chaque indicateur : [indicateur, problème] ; l'ancrage n'a pas d'indicateur. */
+const REASONS: Record<LowConfidenceReason, [string, string]> = {
+  duration: ['durée', 'point bas peu fiable'],
+  support: ['appui', 'lever ou pose peu fiable'],
+  lead: ['avance du pied', 'instant peu fiable'],
+  speed: ['vitesse', 'moins de 80 % d’images fiables'],
+  radius: ['rayon', 'moins de 80 % d’images fiables'],
+  anchoring: ['', 'le pied levé ne correspond pas à la latéralité déclarée'],
 }
 
-/** Motifs de « faible confiance » (R3) en clair. */
+/**
+ * Motifs de « faible confiance » (R3) en clair. Les indicateurs qui ont le même problème sont
+ * regroupés (« vitesse et rayon : … ») : motifs plus courts dans le tableau (relecture T11c).
+ */
 export function lowConfidenceText(reasons: LowConfidenceReason[]): string {
-  return reasons.map((reason) => REASON_TEXT[reason]).join(' ; ')
+  const byProblem = new Map<string, string[]>()
+  for (const reason of reasons) {
+    // Repli : un motif ajouté par le pipeline ne doit pas faire tomber la page.
+    const [subject, problem] = REASONS[reason] ?? [reason, 'peu fiable']
+    byProblem.set(problem, [...(byProblem.get(problem) ?? []), subject])
+  }
+  return [...byProblem]
+    .map(([problem, subjects]) => {
+      const named = subjects.filter(Boolean)
+      if (named.length === 0) return problem
+      const who =
+        named.length === 1
+          ? named[0]
+          : `${named.slice(0, -1).join(', ')} et ${named[named.length - 1]}`
+      return `${who} : ${problem}`
+    })
+    .join(' ; ')
 }

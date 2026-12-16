@@ -121,7 +121,7 @@ for (const { label, size } of VIEWPORTS) {
           ),
       })
       await page.goto(ANALYSIS)
-      await expect(page.getByText('Échec')).toBeVisible()
+      await expect(page.getByText('Échec', { exact: true })).toBeVisible()
       await shoot(page, 'failed', label)
     })
 

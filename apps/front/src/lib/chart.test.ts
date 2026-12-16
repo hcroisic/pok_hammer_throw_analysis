@@ -10,7 +10,17 @@ import {
   pathSegments,
   turnBands,
   windowRange,
+  xTickCount,
 } from './chart'
+
+describe('xTickCount (relecture T11, H2)', () => {
+  it('environ une graduation du temps pour 80 px de tracé, entre 2 et 8', () => {
+    expect(xTickCount(294)).toBe(3) // téléphone (390 px)
+    expect(xTickCount(1024)).toBe(8) // bureau (1280 px) : comme avant T11c
+    expect(xTickCount(100)).toBe(2)
+    expect(xTickCount(0)).toBe(2)
+  })
+})
 
 describe('linearScale', () => {
   it('projette le domaine sur la plage, y compris inversée (axe y vers le bas)', () => {

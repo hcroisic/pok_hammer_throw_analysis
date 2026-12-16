@@ -113,6 +113,14 @@ export function nearestIndex(t: number[], time: number): number {
   return Math.abs(t[hi] - time) < Math.abs(t[lo] - time) ? hi : lo
 }
 
+/**
+ * Nombre d'intervalles à demander à `niceTicks` pour l'axe des temps : environ un pour 80 px de
+ * tracé, entre 2 et 8. Sur téléphone, 8 graduations se chevauchaient (relecture T11, H2).
+ */
+export function xTickCount(plotWidth: number): number {
+  return Math.min(8, Math.max(2, Math.floor(plotWidth / 80)))
+}
+
 /** Graduations rondes (pas de 1, 2, 5 × 10^k) d'environ `count` intervalles dans `domain`. */
 export function niceTicks(domain: [number, number], count: number): number[] {
   const [lo, hi] = domain

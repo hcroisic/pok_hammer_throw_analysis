@@ -37,4 +37,32 @@ describe('StatusBanner (R4, CA1, CA3)', () => {
     expect(text).toContain('Échec')
     expect(text).toContain('analyse interrompue')
   })
+
+  it('en échec, dit quoi faire et garde le message de l’API en détail (relecture T11, M3)', () => {
+    const text = textOf(
+      renderHtml(
+        <StatusBanner
+          status="failed"
+          progress={0.1}
+          error="aucune image lisible : data/demo/video.mp4"
+        />,
+      ),
+    )
+
+    expect(text).toContain(
+      'L’analyse n’a pas abouti. Déposez de nouveau la vidéo ; si l’échec se répète, vérifiez qu’elle s’ouvre (MP4 ou MOV) ou essayez-en une autre.',
+    )
+    expect(text).toContain(
+      'Détail : aucune image lisible : data/demo/video.mp4',
+    )
+  })
+
+  it('en échec sans message de l’API, la consigne suffit (M3)', () => {
+    const text = textOf(
+      renderHtml(<StatusBanner status="failed" progress={0} error={null} />),
+    )
+
+    expect(text).toContain('Déposez de nouveau la vidéo')
+    expect(text).not.toContain('Détail')
+  })
 })

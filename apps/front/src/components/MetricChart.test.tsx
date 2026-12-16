@@ -42,6 +42,46 @@ describe('MetricChart (R1, R2, R5)', () => {
     expect(textOf(html)).toContain('interpolé')
   })
 
+  it('une image interpolée isolée reste une zone hachurée d’au moins 6 px (relecture T11, M1)', () => {
+    // 1 s à 240 i/s : une image ne fait que 3 unités de large.
+    const t = Array.from({ length: 241 }, (_, i) => i / 240)
+    const html = render({
+      t,
+      values: t.map(() => 1),
+      interpolated: t.map((_, i) => i === 120),
+      domainT: [0, 1],
+      bands: [],
+      lowPoints: [],
+    })
+    const zone = html.match(/<rect data-role="interpolated"[^>]*>/)?.[0] ?? ''
+
+    const x = Number(zone.match(/ x="([\d.]+)"/)?.[1])
+    const width = Number(zone.match(/ width="([\d.]+)"/)?.[1])
+
+    expect(width).toBeGreaterThanOrEqual(6)
+    // Centrée sur l'image : x(0,5 s) = 52 + 0,5 × 736 = 420 à la largeur de repli (800).
+    expect(x + width / 2).toBeCloseTo(420, 1)
+  })
+
+  it('les libellés de tour passent au-dessus des hachures (relecture ui-reviewer T11c)', () => {
+    const html = render()
+
+    expect(html.indexOf('class="viz-band-label"')).toBeGreaterThan(
+      html.lastIndexOf('data-role="interpolated"'),
+    )
+    // … mais sous la courbe : leur liseré ne doit pas y faire un faux trou (R2).
+    expect(html.lastIndexOf('class="viz-band-label"')).toBeLessThan(
+      html.indexOf('data-role="series"'),
+    )
+  })
+
+  it('la case de légende « interpolé » porte les mêmes hachures que la zone (M1)', () => {
+    const legends =
+      render().match(/<svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg>/g) ?? []
+
+    expect(legends.some((svg) => /fill="url\(#[^)]+\)"/.test(svg))).toBe(true)
+  })
+
   it('pas de légende « interpolé » sans image interpolée', () => {
     expect(
       textOf(

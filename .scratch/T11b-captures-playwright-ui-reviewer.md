@@ -224,6 +224,7 @@
 Le relecteur a lu les 20 PNG et calculé contrastes et tailles par script. Suivant cette fiche, rien
 n'est corrigé dans T11b. Je propose un ticket **T11c, « Corrections visuelles de T11 »**, avant
 T12, pour ceux marqués « tout de suite ».
+→ Fait en T11c (2026-12-16) : `.scratch/T11c-corrections-visuelles.md`.
 
 **Haute, tout de suite (T11c)** :
 
